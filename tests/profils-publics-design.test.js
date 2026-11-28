@@ -324,7 +324,7 @@ test("garde-fous : aucun innerHTML avec des données, aucun « vérifié » / «
   const files = ["m.html", "m.js"].concat(fs.existsSync(path.join(root, "m.css")) ? ["m.css"] : []);
   files.forEach((f) => assert.ok(!/v[ée]rifi[ée]|certifi[ée]|verified|certified/i.test(read(f)), f + " : aucun faux badge"));
   const h = read("m.html"); const ext = [...h.matchAll(/(?:src|href)="(https?:\/\/[^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(ext, ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"], "seule la bibliothèque Supabase existante est externe");
+  assert.deepStrictEqual(ext, ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"], "seule la bibliothèque Supabase existante est externe");
   assert.ok(!/@import|fonts\.googleapis|url\(\s*["']?https?:/.test(h), "aucune police ni image externe");
   assert.ok(!/<img[^>]+src="https?:/.test(h) && (h.match(/<img /g) || []).length === 2 && [...h.matchAll(/<img [^>]*src="([^"]+)"/g)].every((m) => /-128\.png$/.test(m[1])), "logos : fichiers de 128 px seulement");
   assert.ok(!/emoji/i.test(h)); assert.ok(!/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(h.replace(/<style[\s\S]*?<\/style>/, "")), "aucun emoji (les icônes sont des SVG en ligne)");
@@ -352,7 +352,7 @@ test("accessibilité et performance (statique) : prefers-reduced-motion, focus v
 
 test("m.html : l'ordre des scripts et la compteur de visites sont inchangés ; l'aperçu de partage (api/_profil-og.js) n'est pas modifié ; aucun SQL, aucune fonction api/", () => {
   const h = read("m.html"); const srcs = [...h.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(srcs, ["/brand.js", "/theme-toggle.js", "/config.js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js", "/pseudo.js", "/login-sheet.js", "/profil-public-utils.js", "/m.js", "/pwa-install.js"]);
+  assert.deepStrictEqual(srcs, ["/brand.js", "/theme-toggle.js", "/config.js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js", "/pseudo.js", "/login-sheet.js", "/profil-public-utils.js", "/m.js", "/pwa-install.js"]);
   const m = code("m.js"); assert.match(m, /if \(!preview && !v\.banner\) countVisit\(\);/); assert.ok((m.match(/countVisit\(\)/g) || []).length === 2, "défini et appelé une fois");
   const list = (d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith(".js") && !f.startsWith("_"));
   assert.strictEqual(list("api").length + list("api/admin").length, 12, "limite Vercel Hobby");

@@ -97,11 +97,11 @@ test("page sans formulaire, sans paiement, sans innerHTML ; seuls scripts autori
   // PR 2 : la page lit institut_contenus (lecture publique) avec le client Supabase, comme les autres pages.
   const srcs = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]).sort();
   assert.deepStrictEqual(srcs, [
-    "brand.js", "config.js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js",
+    "brand.js", "config.js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js",
     "institut-page.js", "institut-place-utils.js", "institut-utils.js", "pwa-install.js", "theme-toggle.js"
   ]);
   const external = [...page.matchAll(/(?:src|href)="(https?:\/\/[^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(external, ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"], "seule ressource externe : le client Supabase");
+  assert.deepStrictEqual(external, ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"], "seule ressource externe : le client Supabase");
 });
 
 test("données publiques : aucun téléphone, e-mail, lien de paiement ni donnée personnelle", () => {

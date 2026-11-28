@@ -184,7 +184,7 @@
      - Si quelque chose échoue (bibliothèque indisponible, hors ligne) : on ouvre simplement profil.html (comportement du lien). */
   (function () {
     "use strict";
-    var CIBLE = "profil.html", SUPABASE_LIB = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js";
+    var CIBLE = "profil.html", SUPABASE_LIB = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js", SUPABASE_SRI = "sha384-7i/4BYWz4Mn+lJfg2HWfEPfZQ7tmFKF3CTSKlXBpxWjNlLjcg+T6smpHG4gLmU1u";
     var busy = false;
 
     function memberConnected() {
@@ -203,6 +203,8 @@
       return new Promise(function (resolve, reject) {
         var s = document.createElement("script");
         s.setAttribute("src", SUPABASE_LIB);
+        s.setAttribute("integrity", SUPABASE_SRI);
+        s.setAttribute("crossorigin", "anonymous");
         s.onload = function () { window.supabase && typeof window.supabase.createClient === "function" ? resolve() : reject(new Error("lib")); };
         s.onerror = function () { reject(new Error("lib")); };
         document.body.appendChild(s);

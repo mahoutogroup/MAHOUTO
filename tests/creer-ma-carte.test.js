@@ -13,7 +13,7 @@ const PAGE = read("creer-ma-carte.html");
 const body = PAGE.slice(PAGE.indexOf("<body>"));
 const textOf = (h) => h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const TEXT = textOf(body);
-const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js";
+const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js";
 const tick = (ms) => new Promise((r) => setTimeout(r, ms || 10));
 
 test("la page existe, est en noindex (balise meta ET en-tête), avec réécriture /creer-ma-carte → /creer-ma-carte.html", () => {
