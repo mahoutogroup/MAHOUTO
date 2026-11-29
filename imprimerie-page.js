@@ -22,12 +22,15 @@
   var COLONNES_PAPIER = "id, nom, type, grammage, largeur_mm, hauteur_mm, mode_prix, prix, actif";
   var COLONNES_TARIF = "code, config, actif";
   var COLONNES_REGLAGES = "surplus_defaut, arrondi_prix, mode_prix, valeur_prix_bp, prix_minimum_devis";
+  var COLONNES_ENTETE = U.COLONNES_ENTETE.join(", ");           // nom, téléphone, adresse, mentions, validité et conditions du devis
+  var COLONNES_REGLAGES_ENTETE = COLONNES_REGLAGES + ", " + COLONNES_ENTETE;
   var COLONNES_LISTE = "id, numero, titre, client_nom, statut, carnets, cout, prix_total, resultat, created_at, updated_at";
   var COLONNES_DEVIS = COLONNES_LISTE + ", version_calcul, entrees, tarifs_utilises, resultat_detail";
 
   var supabase = null;
   var donnees = { papiers: [], tarifs: [], reglages: null };
   var chargees = false, occupe = false, edition = null;
+  var enteteDisponible = true;          // faux tant que imprimerie-entete.sql n'est pas exécuté (les colonnes n'existent pas)
   var calc = { couches: [], autres: [], valeurs: {} };
   function etatDevisVide() { return { lignes: [], plus: false, filtre: "", recherche: "", aJour: false, vue: null, ouvert: null, seq: 0 }; }
   var devis = etatDevisVide();          // liste, devis affiché, devis ouvert dans le calculateur (en mémoire seulement)
@@ -60,7 +63,9 @@
     var o = options || {};
     var wrap = el("div", { class: "field" + (o.pleine ? " full" : "") });
     var entree;
-    if (o.select) {
+    if (o.zone) {
+      entree = el("textarea", { id: id, rows: "3", maxlength: String(o.max || 500), autocomplete: "off" });
+    } else if (o.select) {
       entree = el("select", { id: id });
       o.select.forEach(function (opt) { entree.appendChild(el("option", { value: opt[0], text: opt[1] })); });
     } else if (o.case) {
@@ -119,8 +124,14 @@
       var r = await Promise.all([
         supabase.from("imprimerie_papiers").select(COLONNES_PAPIER).order("nom", { ascending: true }),
         supabase.from("imprimerie_tarifs").select(COLONNES_TARIF),
-        supabase.from("imprimerie_reglages").select(COLONNES_REGLAGES).maybeSingle()
+        supabase.from("imprimerie_reglages").select(COLONNES_REGLAGES_ENTETE).maybeSingle()
       ]);
+      enteteDisponible = true;
+      if (r[2].error && U.colonneAbsente(r[2].error)) {
+        // Le SQL de l'en-tête n'est pas encore exécuté : on relit sans ces colonnes, la page reste utilisable.
+        enteteDisponible = false;
+        r[2] = await supabase.from("imprimerie_reglages").select(COLONNES_REGLAGES).maybeSingle();
+      }
       var echec = r[0].error || r[1].error || r[2].error;
       if (echec) { message(U.traduireErreurBase(echec, "lecture"), true); return false; }
       donnees.papiers = Array.isArray(r[0].data) ? r[0].data : [];
@@ -370,6 +381,50 @@
     } catch (err) { message(U.traduireErreurBase(err, "suppression"), true); } finally { occupe = false; }
   }
 
+  /* ---------- Mes tarifs : Mon imprimerie (en-tête des devis) ---------- */
+
+  function rendreEntete() {
+    var zone = $("zone-entete");
+    vider(zone);
+    zone.appendChild(el("h2", { text: "Mon imprimerie" }));
+    zone.appendChild(el("p", { class: "hint", text: "Ces informations apparaîtront sur vos devis en PDF. Elles sont privées : personne d'autre ne peut les voir. Tous les champs sont facultatifs." }));
+    if (!enteteDisponible) zone.appendChild(boite("warn", "Cette fonction n'est pas encore activée dans votre base."));
+    var f = U.formulaireDepuisEntete(donnees.reglages);
+    var grille = el("div", { class: "grid" });
+    grille.appendChild(champ("entete-nom", "Nom de l'imprimerie", { pleine: true, texte: true, max: U.MAX_ENTREPRISE_NOM, valeur: f.nom }).wrap);
+    grille.appendChild(champ("entete-telephone", "Téléphone", { pleine: true, texte: true, max: U.MAX_ENTREPRISE_TELEPHONE, valeur: f.telephone }).wrap);
+    grille.appendChild(champ("entete-adresse", "Adresse", { pleine: true, texte: true, max: U.MAX_ENTREPRISE_ADRESSE, valeur: f.adresse }).wrap);
+    grille.appendChild(champ("entete-mentions", "Mentions légales (RCCM, IFU…)", { pleine: true, zone: true, max: U.MAX_ENTREPRISE_MENTIONS, valeur: f.mentions }).wrap);
+    grille.appendChild(champ("entete-validite", "Validité du devis (en jours)", { pleine: true, valeur: f.validite, aide: "De " + U.MIN_VALIDITE_JOURS + " à " + U.MAX_VALIDITE_JOURS + " jours." }).wrap);
+    grille.appendChild(champ("entete-conditions", "Conditions (délai, acompte, paiement…)", { pleine: true, zone: true, max: U.MAX_DEVIS_CONDITIONS, valeur: f.conditions }).wrap);
+    zone.appendChild(grille);
+    zone.appendChild(el("div", { class: "err", id: "err-entete", role: "alert" }));
+    var barre = el("div", { class: "actions" });
+    var save = el("button", { type: "button", class: "btn btn-gold", id: "btn-enregistrer-entete", text: "Enregistrer" });
+    save.addEventListener("click", enregistrerEntete);
+    barre.appendChild(save);
+    zone.appendChild(barre);
+  }
+
+  // N'envoie QUE les six colonnes de l'en-tête (jamais user_id, compteur_devis, created_at, updated_at) : les autres réglages restent tels quels.
+  async function enregistrerEntete() {
+    if (occupe) return;
+    var r = U.enteteDepuisFormulaire({ nom: valeur("entete-nom"), telephone: valeur("entete-telephone"), adresse: valeur("entete-adresse"), mentions: valeur("entete-mentions"), validite: valeur("entete-validite"), conditions: valeur("entete-conditions") });
+    erreurChamp("entete-validite", r.erreurs.validite || "");
+    var general = $("err-entete"); if (general) general.textContent = "";
+    if (!r.ok) { message("Corrigez le champ signalé.", true); return; }
+    occupe = true; message("Enregistrement…", false);
+    var bouton = $("btn-enregistrer-entete"); if (bouton) bouton.disabled = true;
+    try {
+      var rep = await supabase.from("imprimerie_reglages").upsert(r.ligne, { onConflict: "user_id" }).select(COLONNES_ENTETE).single();
+      if (rep.error) { var m = U.traduireErreurBase(rep.error, "entete"); if (general) general.textContent = m; message(m, true); return; }
+      donnees.reglages = Object.assign({}, donnees.reglages, rep.data);
+      enteteDisponible = true;
+      rendreEntete();
+      message("Informations de l'imprimerie enregistrées.", false);
+    } catch (e) { var m2 = U.traduireErreurBase(e, "entete"); if (general) general.textContent = m2; message(m2, true); } finally { occupe = false; var b2 = $("btn-enregistrer-entete"); if (b2) b2.disabled = false; }
+  }
+
   /* ---------- Mes tarifs : réglages généraux ---------- */
 
   function rendreReglages() {
@@ -400,7 +455,7 @@
     try {
       var rep = await supabase.from("imprimerie_reglages").upsert(r.ligne, { onConflict: "user_id" }).select(COLONNES_REGLAGES).single();
       if (rep.error) { message(U.traduireErreurBase(rep.error, "reglages"), true); return; }
-      donnees.reglages = rep.data;
+      donnees.reglages = Object.assign({}, donnees.reglages, rep.data);   // garde l'en-tête déjà lu
       message("Réglages enregistrés.", false);
       majCalculateur();
     } catch (e) { message(U.traduireErreurBase(e, "reglages"), true); } finally { occupe = false; }
@@ -1002,7 +1057,7 @@
     montrer("bloc-acces", false);
     montrer("app", true);
     if (!chargees) { var ok = await charger(); if (!ok) return; }
-    rendrePapiers(); rendreEtapes(); rendreReglages();
+    rendreEntete(); rendrePapiers(); rendreEtapes(); rendreReglages();
     preparerOngletDevis(); rendreEnregistrement(); majCalculateur();
     figerInstantane();
     choisirOnglet("tarifs");

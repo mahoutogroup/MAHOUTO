@@ -52,6 +52,15 @@
   var MARGE_JSON_OCTETS = 1024;         // marge de sécurité sous le plafond de la base
   var LIMITE_JSON_UTILE = MAX_JSON_OCTETS - MARGE_JSON_OCTETS;
   var MAX_COUT_DEVIS = 10000000000;
+  // Informations de l'en-tête des devis (mêmes plafonds que imprimerie-entete.sql)
+  var MAX_ENTREPRISE_NOM = 120;
+  var MAX_ENTREPRISE_TELEPHONE = 60;
+  var MAX_ENTREPRISE_ADRESSE = 200;
+  var MAX_ENTREPRISE_MENTIONS = 300;
+  var MAX_DEVIS_CONDITIONS = 500;
+  var MIN_VALIDITE_JOURS = 1;
+  var MAX_VALIDITE_JOURS = 365;
+  var COLONNES_ENTETE = ["entreprise_nom", "entreprise_telephone", "entreprise_adresse", "entreprise_mentions", "devis_validite_jours", "devis_conditions"];
   var OCTETS_COURANT = 3;               // octets UTF-8 d'un caractère courant hors latin
   var OCTETS_RARE = 4;                  // octets UTF-8 d'un caractère hors plan de base
   var DIX = 10;                         // en dessous de 10, une date s'écrit avec un zéro devant
@@ -668,6 +677,55 @@
   }
 
   /* =========================================================
+     Informations de l'en-tête des devis (carte « Mon imprimerie »)
+     ========================================================= */
+
+  /** Texte sur PLUSIEURS lignes : sauts de ligne gardés, autres caractères de contrôle retirés, coupé à « max » caractères. */
+  function nettoyerTexteLong(texte, max) {
+    var s = typeof texte === "string" ? texte : (texte === null || texte === undefined ? "" : String(texte));
+    s = s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/g, " ");
+    s = s.split("\n").map(function (l) { return l.replace(/[ \t]+/g, " ").trim(); }).join("\n").replace(/^\s+|\s+$/g, "");
+    var signes = Array.from(s);
+    if (signes.length > max) s = signes.slice(0, max).join("").replace(/\s+$/, "");
+    return s;
+  }
+
+  /**
+   * enteteDepuisFormulaire(champs) : champs texte de la carte « Mon imprimerie » -> ligne à envoyer (SIX colonnes seulement).
+   * Un champ vide devient null. Les textes sont nettoyés et coupés aux limites de la base. La validité doit être un entier de 1 à 365.
+   * Retourne { ok, ligne, erreurs } (erreurs : { validite }). Jamais user_id, compteur_devis, created_at ni updated_at.
+   */
+  function enteteDepuisFormulaire(champs) {
+    var c = isObj(champs) ? champs : {};
+    var erreurs = {};
+    var ligne1 = function (v, max) { var s = nettoyerTexte(v, max); return s === "" ? null : s; };
+    var ligneN = function (v, max) { var s = nettoyerTexteLong(v, max); return s === "" ? null : s; };
+    var jours = parseNombre(c.validite, { entier: true, min: MIN_VALIDITE_JOURS, max: MAX_VALIDITE_JOURS });
+    if (jours.error) erreurs.validite = "Validité : " + jours.error;
+    var ligne = {
+      entreprise_nom: ligne1(c.nom, MAX_ENTREPRISE_NOM), entreprise_telephone: ligne1(c.telephone, MAX_ENTREPRISE_TELEPHONE),
+      entreprise_adresse: ligne1(c.adresse, MAX_ENTREPRISE_ADRESSE), entreprise_mentions: ligneN(c.mentions, MAX_ENTREPRISE_MENTIONS),
+      devis_validite_jours: jours.empty || jours.error ? null : jours.value, devis_conditions: ligneN(c.conditions, MAX_DEVIS_CONDITIONS)
+    };
+    var ok = Object.keys(erreurs).length === 0;
+    return { ok: ok, erreurs: erreurs, ligne: ok ? ligne : null };
+  }
+
+  /** L'inverse : ligne imprimerie_reglages -> champs texte de la carte (tout vide si les colonnes sont absentes ou nulles). */
+  function formulaireDepuisEntete(ligne) {
+    var r = isObj(ligne) ? ligne : {};
+    var t = function (v) { return typeof v === "string" ? v : ""; };
+    return { nom: t(r.entreprise_nom), telephone: t(r.entreprise_telephone), adresse: t(r.entreprise_adresse), mentions: t(r.entreprise_mentions),
+      validite: isInt(r.devis_validite_jours) ? String(r.devis_validite_jours) : "", conditions: t(r.devis_conditions) };
+  }
+
+  /** Vrai si l'erreur de la base vient de colonnes qui n'existent pas encore (le SQL imprimerie-entete.sql n'est pas exécuté). */
+  function colonneAbsente(erreur) {
+    var code = String((erreur && erreur.code) || ""), texte = String((erreur && erreur.message) || "");
+    return code === "PGRST204" || code === "42703" || /column .*does not exist|could not find the .* column|schema cache/i.test(texte);
+  }
+
+  /* =========================================================
      Messages : erreurs du moteur, avertissements, erreurs de la base
      ========================================================= */
 
@@ -715,11 +773,12 @@
 
   /**
    * Erreur renvoyée par Supabase -> phrase française, jamais de message technique brut.
-   * contexte : "papier" | "tarif" | "reglages" | "lecture" | "suppression" | "devis".
+   * contexte : "papier" | "tarif" | "reglages" | "lecture" | "suppression" | "devis" | "entete".
    */
   function traduireErreurBase(erreur, contexte) {
     var code = String((erreur && erreur.code) || "");
     var texte = String((erreur && erreur.message) || "");
+    if (contexte === "entete" && colonneAbsente(erreur)) return "Cette fonction n'est pas encore activée dans votre base.";
     var hors = typeof navigator !== "undefined" && navigator && navigator.onLine === false;
     if (hors || /failed to fetch|networkerror|network request failed|load failed|fetch failed/i.test(texte)) return "Pas de connexion internet. Vérifiez votre réseau puis réessayez.";
     if (new RegExp("Limite atteinte : " + LIMITE_PAPIERS + " papiers", "i").test(texte)) return "Vous avez atteint la limite de " + LIMITE_PAPIERS + " papiers. Supprimez-en un avant d'en ajouter.";
@@ -755,6 +814,9 @@
     octetsUtf8: octetsUtf8, tailleJsonbOctets: tailleJsonbOctets, nettoyerTexte: nettoyerTexte, resultatLisible: resultatLisible,
     construireLigneDevis: construireLigneDevis, ligneDuplication: ligneDuplication, lireEntreesStockees: lireEntreesStockees,
     entreesVersFormulaire: entreesVersFormulaire, entreesPourRecalcul: entreesPourRecalcul, comparerResultats: comparerResultats,
+    COLONNES_ENTETE: COLONNES_ENTETE, MAX_ENTREPRISE_NOM: MAX_ENTREPRISE_NOM, MAX_ENTREPRISE_TELEPHONE: MAX_ENTREPRISE_TELEPHONE, MAX_ENTREPRISE_ADRESSE: MAX_ENTREPRISE_ADRESSE,
+    MAX_ENTREPRISE_MENTIONS: MAX_ENTREPRISE_MENTIONS, MAX_DEVIS_CONDITIONS: MAX_DEVIS_CONDITIONS, MIN_VALIDITE_JOURS: MIN_VALIDITE_JOURS, MAX_VALIDITE_JOURS: MAX_VALIDITE_JOURS,
+    nettoyerTexteLong: nettoyerTexteLong, enteteDepuisFormulaire: enteteDepuisFormulaire, formulaireDepuisEntete: formulaireDepuisEntete, colonneAbsente: colonneAbsente,
     libelleLigneCout: libelleLigneCout, echapperRecherche: echapperRecherche, filtreRecherche: filtreRecherche, formatDateFr: formatDateFr, formatEcartFcfa: formatEcartFcfa, formatEcartPoints: formatEcartPoints,
     champVersId: champVersId, libelleChamp: libelleChamp, traduireErreurMoteur: traduireErreurMoteur, traduireAvertissement: traduireAvertissement, traduireErreurBase: traduireErreurBase
   };

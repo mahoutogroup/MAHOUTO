@@ -28,10 +28,10 @@ test("noindex : balise meta robots ET en-tête X-Robots-Tag ; page à connexion 
   ["robots-mahouto.txt", "robots-majestepresse.txt"].forEach((f) => assert.ok(!/imprimerie/.test(read(f)), f));
   const og = read("api/_profil-og.js"); assert.ok(!/imprimerie/.test(og), "le plan du site ne connaît que les pages /m/");
 });
-test("précache : la page, ses trois scripts, et cache v153 ou plus ; login-sheet.js déjà précaché", () => {
+test("précache : la page, ses trois scripts, et cache v154 ou plus ; login-sheet.js déjà précaché", () => {
   const sw = read("sw.js");
   ["/imprimerie.html", "/imprimerie-page.js", "/imprimerie-utils.js", "/imprimerie-calc.js", "/login-sheet.js", "/config.js"].forEach((f) => assert.ok(sw.includes('"' + f + '"'), f));
-  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[3-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
+  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[4-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
   assert.ok(!/analytics\.js/.test(sw));
 });
 test("accès : visiteur et session anonyme refusés (claim is_anonymous et fournisseur anonymous), message et bouton de connexion existant ; page chargée avec les scripts existants seulement", () => {
@@ -93,7 +93,7 @@ function makeEl(tag) {
     setAttribute(k, v) { el.attrs[k] = String(v); if (k === "value" && el.tag === "option") el.attrs.value = String(v); }, getAttribute(k) { return el.attrs[k]; },
     addEventListener(t, f) { (el.listeners[t] = el.listeners[t] || []).push(f); }, focus() {},
     querySelectorAll(sel) { const cls = sel.replace(/^\./, ""), out = []; (function w(n) { n.children.forEach((c) => { if (c.classes.has(cls)) out.push(c); w(c); }); })(el); return out; } };
-  if (tag === "input") el.value = "";
+  if (tag === "input" || tag === "textarea") el.value = "";
   return el;
 }
 function fire(el, type) { (el.listeners[type] || []).forEach((f) => f({ target: el })); }
@@ -131,6 +131,23 @@ async function ouvrir(o) {
     if (q.op === "delete") { const n = devisStore.findIndex((d) => d.id === eq("id")); if (n >= 0) devisStore.splice(n, 1); return { data: null, error: null }; }
     return { data: null, error: null };
   };
+  // imprimerie_reglages : une ligne en mémoire ; l'upsert ne change QUE les colonnes envoyées (comme PostgREST) ; droits par colonne comme la base ;
+  // o.sansEntete simule le SQL de l'en-tête pas encore exécuté (colonnes absentes)
+  const ENTETE = ["entreprise_nom", "entreprise_telephone", "entreprise_adresse", "entreprise_mentions", "devis_validite_jours", "devis_conditions"];
+  const GENERAL = ["surplus_defaut", "arrondi_prix", "mode_prix", "valeur_prix_bp", "prix_minimum_devis"];
+  let reglagesRow = o.reglages ? JSON.parse(JSON.stringify(o.reglages)) : null; Object.defineProperty(log, "reglagesRow", { get: () => reglagesRow });
+  const reglagesRep = (q) => {
+    const cols = (c) => String(c || "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (q.op === "select") {
+      if (o.sansEntete && cols(q.cols).some((k) => ENTETE.includes(k))) return { data: null, error: { code: "42703", message: "column imprimerie_reglages.entreprise_nom does not exist" } };
+      return { data: reglagesRow ? proj(Object.assign(Object.fromEntries(ENTETE.map((k) => [k, null])), reglagesRow), q.cols) : null, error: null };
+    }
+    const cles = Object.keys(q.payload || {});
+    if (o.sansEntete && cles.some((k) => ENTETE.includes(k))) return { data: null, error: { code: "PGRST204", message: "Could not find the 'entreprise_nom' column of 'imprimerie_reglages' in the schema cache" } };
+    if (cles.some((k) => !ENTETE.includes(k) && !GENERAL.includes(k))) return { data: null, error: { code: "42501", message: "permission denied for table imprimerie_reglages" } };
+    if (q.op === "upsert") { reglagesRow = Object.assign({ surplus_defaut: 0, arrondi_prix: 25, mode_prix: null, valeur_prix_bp: null, prix_minimum_devis: null }, reglagesRow || {}, JSON.parse(JSON.stringify(q.payload))); return { data: proj(Object.assign(Object.fromEntries(ENTETE.map((k) => [k, null])), reglagesRow), q.retour), error: null }; }
+    return { data: null, error: null };
+  };
   const builder = (table) => {
     const q = { op: "select", payload: null, opts: null, filtres: [], cols: null, retour: null, or: null, range: null, orders: [] };
     const api = {
@@ -143,6 +160,7 @@ async function ouvrir(o) {
         const cle = table + "." + q.op; let rep;
         if (o.erreurs[cle]) rep = o.erreurs[cle];
         else if (table === "imprimerie_devis") rep = devisRep(q);
+        else if (table === "imprimerie_reglages" && q.op !== "delete") rep = reglagesRep(q);
         else if (q.op === "select") rep = { data: table === "imprimerie_papiers" ? o.papiers : table === "imprimerie_tarifs" ? o.tarifs : o.reglages, error: null };
         else if (q.op === "delete") rep = { data: null, error: null };
         else { const id = (q.filtres.find((x) => x[0] === "id") || [])[1]; const base = id ? (o.papiers.find((p) => p.id === id) || {}) : {}; rep = { data: Object.assign({ id: "id-" + log.ecritures.length }, base, q.payload), error: null }; }
@@ -336,14 +354,14 @@ const ouvrirMembre = (o) => ouvrir(Object.assign({ papiers: PAPIERS, tarifs: TAR
 const ouvrirListe = async (c) => { c.cliquer("onglet-devis"); await tick(); };
 const jsonSelects = (c) => c.log.selects.filter((s) => s.table === "imprimerie_devis");
 
-test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v153 exact", () => {
+test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v154 exact", () => {
   assert.match(HTML, /id="onglet-devis"[^>]*>Mes devis</); assert.match(HTML, /id="panneau-devis" role="tabpanel" aria-labelledby="onglet-devis"/); assert.match(HTML, /id="calc-enreg-zone"/);
   assert.match(HTML, /id="calc-avis-zone" role="status" aria-live="polite"/);
   assert.ok(JS.includes('var COLONNES_LISTE = "' + COLS_LISTE + '";')); assert.ok(!JSONB.some((k) => JS.match(/var COLONNES_LISTE = "[^"]*"/)[0].includes(k)));
   assert.match(JS, /var COLONNES_DEVIS = COLONNES_LISTE \+ ", version_calcul, entrees, tarifs_utilises, resultat_detail";/);
   assert.strictEqual((JSCODE.match(/select\(COLONNES_DEVIS\)/g) || []).length, 1, "les colonnes jsonb ne sont lues qu'à un seul endroit : un devis ouvert, par id");
   assert.match(JSCODE, /select\(COLONNES_DEVIS\)\.eq\("id", id\)\.single\(\)/);
-  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v153";/);
+  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v154";/);
   assert.ok(!/localStorage|sessionStorage/.test(JSCODE + HTML), "aucun devis dans le stockage du navigateur");
   assert.ok(!/(location|history)[\s\S]{0,30}(devis|numero)/i.test(JSCODE), "aucun identifiant de devis dans l'adresse");
   assert.match(JSCODE, /typeof window\.confirm !== "function" \|\| !window\.confirm\("Supprimer définitivement le devis n° " \+ d\.numero \+ " \? Cette action est irréversible\."\)/);
@@ -614,5 +632,89 @@ test("PR F : le bouton « Ouvrir » n'est caché par aucune règle de style (lec
   const carte = regle(".devis-carte"); assert.ok(carte && !/overflow|display:\s*none|height/.test(carte), "la carte ne coupe rien");
   assert.ok(!/\.devis-ouvrir[^{]*\{[^}]*(display:\s*none)/.test(css)); assert.match(css, /\.btn \{[^}]*min-height: 44px/);
   const sw = read("sw.js"); assert.match(sw, /if \(url\.pathname\.indexOf\("\/rest\/v1\/imprimerie_"\) === 0\) \{\s*return;\s*\}/); assert.ok(sw.indexOf('"/rest/v1/imprimerie_"') < sw.indexOf('event.request.method === "GET" && isHtmlDocument'), "exclusion avant toute mise en cache");
-  assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v153"/);
+  assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v154"/);
+});
+
+// ====================== PR G : carte « Mon imprimerie » (en-tête des devis) ======================
+const ENTETE_COLS_P = ["entreprise_nom", "entreprise_telephone", "entreprise_adresse", "entreprise_mentions", "devis_validite_jours", "devis_conditions"];
+const GENERAL_COLS_P = ["surplus_defaut", "arrondi_prix", "mode_prix", "valeur_prix_bp", "prix_minimum_devis"];
+const REGLAGES_FICTIFS = { surplus_defaut: 2, arrondi_prix: 25, mode_prix: "marge", valeur_prix_bp: 2000, prix_minimum_devis: null };
+const ENTETE_FICTIVE = { entreprise_nom: "Imprimerie Exemple", entreprise_telephone: "00 00 00 00", entreprise_adresse: "Rue Exemple", entreprise_mentions: "RCCM exemple\nIFU exemple", devis_validite_jours: 30, devis_conditions: "Acompte exemple" };
+const reglagesEcr = (c) => c.log.ecritures.filter((e) => e.table === "imprimerie_reglages");
+const reglagesSel = (c) => c.log.selects.filter((s) => s.table === "imprimerie_reglages");
+const remplirEntete = (c) => { c.saisir("entete-nom", "  Imprimerie   Exemple "); c.saisir("entete-telephone", "00 00 00 00"); c.saisir("entete-adresse", "Rue Exemple"); c.saisir("entete-mentions", "RCCM exemple\r\nIFU exemple"); c.saisir("entete-validite", "30"); c.saisir("entete-conditions", "Acompte exemple\nDélai exemple"); };
+
+test("PR G : carte « Mon imprimerie » en HAUT de « Mes tarifs » : six champs reliés à leur libellé, aide, bouton « Enregistrer », erreurs annoncées ; cache v154", async () => {
+  assert.ok(HTML.indexOf('id="zone-entete"') > HTML.indexOf('id="panneau-tarifs"') && HTML.indexOf('id="zone-entete"') < HTML.indexOf('id="zone-papiers"'), "carte avant les papiers");
+  assert.match(HTML, /\.field textarea \{[^}]*min-height: 88px/); assert.match(HTML, /textarea:focus-visible/); assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v154";/);
+  const c = await ouvrirMembre({}); const z = c.texte("zone-entete");
+  assert.ok(z.startsWith("Mon imprimerie")); assert.ok(z.includes("Ces informations apparaîtront sur vos devis en PDF. Elles sont privées : personne d'autre ne peut les voir."));
+  ["Nom de l'imprimerie", "Téléphone", "Adresse", "Mentions légales (RCCM, IFU…)", "Validité du devis (en jours)", "Conditions (délai, acompte, paiement…)"].forEach((l) => assert.ok(z.includes(l), l));
+  const labels = {}; walk(c.el("zone-entete"), (n) => { if (n.tag === "label") labels[n.attrs.for] = n.textContent; });
+  ["entete-nom", "entete-telephone", "entete-adresse", "entete-mentions", "entete-validite", "entete-conditions"].forEach((id) => { assert.ok(labels[id], "libellé relié : " + id); assert.ok(c.el(id), id); assert.ok(c.el("err-" + id).attrs.role === "alert", "erreur annoncée : " + id); });
+  assert.strictEqual(c.el("entete-mentions").tag, "textarea"); assert.strictEqual(c.el("entete-conditions").tag, "textarea"); assert.strictEqual(c.el("entete-nom").attrs.maxlength, "120"); assert.strictEqual(c.el("entete-telephone").attrs.maxlength, "60"); assert.strictEqual(c.el("entete-adresse").attrs.maxlength, "200"); assert.strictEqual(c.el("entete-mentions").attrs.maxlength, "300"); assert.strictEqual(c.el("entete-conditions").attrs.maxlength, "500");
+  assert.ok(bouton(c, "Enregistrer") && c.el("btn-enregistrer-entete")); assert.strictEqual(c.el("err-entete").attrs.role, "alert"); assert.ok(!z.includes("pas encore activée"), "SQL exécuté : aucune alerte");
+  assert.deepStrictEqual(["entete-nom", "entete-telephone", "entete-adresse", "entete-mentions", "entete-validite", "entete-conditions"].map((id) => c.el(id).value), ["", "", "", "", "", ""], "carte vide au départ");
+  const m = await ouvrirMembre({ session: "anonyme" }); assert.strictEqual(m.log.from.length, 0, "session anonyme : aucune requête, aucune carte");
+});
+
+test("PR G : enregistrer = UN upsert (onConflict user_id) qui n'envoie QUE les six colonnes, jamais user_id/compteur_devis/created_at/updated_at ; textes nettoyés ; champs vides = null ; les autres réglages restent", async () => {
+  const c = await ouvrirMembre({ reglages: REGLAGES_FICTIFS }); remplirEntete(c); fire(bouton(c, "Enregistrer"), "click"); await tick();
+  const e = reglagesEcr(c); assert.strictEqual(e.length, 1); assert.deepStrictEqual([e[0].op, JSON.stringify(e[0].opts)], ["upsert", JSON.stringify({ onConflict: "user_id" })]);
+  assert.deepStrictEqual(Object.keys(e[0].payload), ENTETE_COLS_P); ["user_id", "compteur_devis", "created_at", "updated_at", "id"].forEach((k) => assert.ok(!(k in e[0].payload), k));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(e[0].payload)), { entreprise_nom: "Imprimerie Exemple", entreprise_telephone: "00 00 00 00", entreprise_adresse: "Rue Exemple", entreprise_mentions: "RCCM exemple\nIFU exemple", devis_validite_jours: 30, devis_conditions: "Acompte exemple\nDélai exemple" });
+  assert.strictEqual(e[0].retour, ENTETE_COLS_P.join(", "), "relecture limitée aux six colonnes");
+  assert.deepStrictEqual(GENERAL_COLS_P.map((k) => c.log.reglagesRow[k]), GENERAL_COLS_P.map((k) => REGLAGES_FICTIFS[k]), "les autres réglages ne sont pas écrasés (seules les colonnes envoyées changent)");
+  assert.strictEqual(c.log.reglagesRow.entreprise_nom, "Imprimerie Exemple"); assert.strictEqual(c.texte("msg-global"), "Informations de l'imprimerie enregistrées."); assert.ok(!c.el("msg-global").classes.has("error"));
+  assert.strictEqual(c.el("entete-nom").value, "Imprimerie Exemple", "champs remis dans leur forme enregistrée"); assert.strictEqual(c.el("entete-mentions").value, "RCCM exemple\nIFU exemple");
+  // champs vides = null ; tout est facultatif ; première utilisation (aucune ligne de réglages)
+  const v = await ouvrirMembre({}); fire(bouton(v, "Enregistrer"), "click"); await tick(); assert.deepStrictEqual(JSON.parse(JSON.stringify(reglagesEcr(v)[0].payload)), Object.fromEntries(ENTETE_COLS_P.map((k) => [k, null])), "six null");
+  assert.strictEqual(v.log.reglagesRow.surplus_defaut, 0, "ligne créée avec les valeurs par défaut de la base");
+  // nettoyage et limites côté page
+  const n = await ouvrirMembre({}); n.saisir("entete-nom", "x".repeat(200) + "\u0007"); n.saisir("entete-adresse", "a\tb\nc"); n.saisir("entete-conditions", "c".repeat(900)); fire(bouton(n, "Enregistrer"), "click"); await tick();
+  const p = reglagesEcr(n)[0].payload; assert.strictEqual(p.entreprise_nom.length, 120); assert.strictEqual(p.entreprise_adresse, "a b c"); assert.strictEqual(p.devis_conditions.length, 500);
+});
+
+test("PR G : la carte se remplit avec ce qui est enregistré ; validité hors 1 à 365 refusée sans rien envoyer ; erreur de la base en français", async () => {
+  const c = await ouvrirMembre({ reglages: Object.assign({}, REGLAGES_FICTIFS, ENTETE_FICTIVE) });
+  assert.deepStrictEqual(["entete-nom", "entete-telephone", "entete-adresse", "entete-mentions", "entete-validite", "entete-conditions"].map((id) => c.el(id).value), ["Imprimerie Exemple", "00 00 00 00", "Rue Exemple", "RCCM exemple\nIFU exemple", "30", "Acompte exemple"]);
+  for (const v of ["0", "366", "abc", "-1", "2,5"]) { c.saisir("entete-validite", v); fire(bouton(c, "Enregistrer"), "click"); await tick(); assert.strictEqual(reglagesEcr(c).length, 0, "rien envoyé pour " + v); assert.match(c.el("err-entete-validite").textContent, /^Validité : /); assert.ok(c.el("entete-validite").classes.has("invalid")); assert.ok(c.el("msg-global").classes.has("error")); }
+  c.saisir("entete-validite", "365"); fire(bouton(c, "Enregistrer"), "click"); await tick(); assert.strictEqual(reglagesEcr(c).length, 1); assert.strictEqual(c.el("err-entete-validite").textContent, "");
+  const cas = [[{ data: null, error: { code: "23514", message: 'violates check constraint "imprimerie_reglages_entete_chk"' } }, /en dehors des limites/], [{ data: null, error: { code: "42501", message: "permission denied for table imprimerie_reglages" } }, /Action non autorisée/], [{ rejeter: "Failed to fetch" }, /Pas de connexion internet/]];
+  for (const [erreur, motif] of cas) { const d = await ouvrirMembre({ erreurs: { "imprimerie_reglages.upsert": erreur } }); remplirEntete(d); fire(bouton(d, "Enregistrer"), "click"); await tick(); assert.match(d.texte("msg-global"), motif); assert.match(d.texte("err-entete"), motif); assert.ok(!/imprimerie_reglages|constraint|permission denied|Failed to fetch/.test(d.texte("msg-global")), "pas de texte technique"); assert.ok(!d.el("btn-enregistrer-entete").disabled, "bouton de nouveau utilisable"); assert.strictEqual(d.el("entete-nom").value, "  Imprimerie   Exemple ", "la saisie n'est pas perdue"); }
+});
+
+test("PR G : « Réglages généraux » n'efface PAS les six colonnes (il ne les envoie pas) ; la carte les garde après", async () => {
+  const c = await ouvrirMembre({ reglages: Object.assign({}, REGLAGES_FICTIFS, ENTETE_FICTIVE) });
+  c.saisir("reglage-surplus_defaut", "5"); fire(bouton(c, "Enregistrer les réglages"), "click"); await tick();
+  const e = reglagesEcr(c); assert.strictEqual(e.length, 1); assert.deepStrictEqual(Object.keys(e[0].payload).sort(), GENERAL_COLS_P.slice().sort()); ENTETE_COLS_P.forEach((k) => assert.ok(!(k in e[0].payload), k + " non envoyé"));
+  assert.strictEqual(c.log.reglagesRow.surplus_defaut, 5); ENTETE_COLS_P.forEach((k) => assert.deepStrictEqual(c.log.reglagesRow[k], ENTETE_FICTIVE[k], k + " conservé en base"));
+  assert.strictEqual(c.texte("msg-global"), "Réglages enregistrés."); assert.ok(!/entreprise/.test(e[0].retour), "relecture des réglages généraux seulement");
+  // la carte garde sa valeur si on la rouvre (rendu suivant) : on enregistre l'en-tête ensuite sans rien perdre des réglages
+  fire(bouton(c, "Enregistrer"), "click"); await tick(); assert.strictEqual(c.log.reglagesRow.surplus_defaut, 5, "l'en-tête n'écrase pas les réglages"); assert.strictEqual(c.log.reglagesRow.entreprise_nom, "Imprimerie Exemple");
+});
+
+test("PR G : SQL pas encore exécuté : la lecture des réglages se replie sans les nouvelles colonnes (la page reste utilisable) ; l'enregistrement dit « Cette fonction n'est pas encore activée dans votre base. »", async () => {
+  const c = await ouvrirMembre({ sansEntete: true, reglages: REGLAGES_FICTIFS });
+  const sel = reglagesSel(c); assert.strictEqual(sel.length, 2, "première lecture avec l'en-tête, puis relecture sans"); assert.ok(sel[0].cols.includes("entreprise_nom")); assert.ok(!sel[1].cols.includes("entreprise_nom") && sel[1].cols === "surplus_defaut, arrondi_prix, mode_prix, valeur_prix_bp, prix_minimum_devis");
+  assert.ok(!c.el("msg-global").classes.has("error") && c.texte("msg-global") === "", "aucune erreur à l'écran au chargement"); assert.ok(!c.statiques["app"].classes.has("hidden"));
+  assert.ok(c.texte("zone-papiers").includes("Mes papiers") && c.texte("zone-reglages").includes("Réglages généraux") && c.el("surplus").value === "2", "papiers, réglages et calculateur fonctionnent (surplus lu : 2)");
+  assert.ok(c.texte("zone-entete").includes("Cette fonction n'est pas encore activée dans votre base."), "avertissement visible dans la carte");
+  remplirEntete(c); fire(bouton(c, "Enregistrer"), "click"); await tick();
+  assert.strictEqual(c.texte("msg-global"), "Cette fonction n'est pas encore activée dans votre base."); assert.ok(c.el("msg-global").classes.has("error")); assert.strictEqual(c.texte("err-entete"), "Cette fonction n'est pas encore activée dans votre base.");
+  assert.ok(!/PGRST|schema cache|column|entreprise_nom/i.test(c.texte("msg-global") + c.texte("err-entete")), "aucune erreur technique brute"); assert.strictEqual(c.el("entete-nom").value, "  Imprimerie   Exemple ", "la saisie reste");
+  // les réglages généraux s'enregistrent normalement et ne demandent pas les nouvelles colonnes
+  c.saisir("reglage-surplus_defaut", "4"); fire(bouton(c, "Enregistrer les réglages"), "click"); await tick(); assert.strictEqual(c.texte("msg-global"), "Réglages enregistrés."); assert.strictEqual(c.log.reglagesRow.surplus_defaut, 4);
+  // une autre erreur de lecture reste une vraie erreur (pas de repli silencieux)
+  const e = await ouvrirMembre({ erreurs: { "imprimerie_reglages.select": { data: null, error: { code: "XX000", message: "boom" } } } }); assert.strictEqual(reglagesSel(e).length, 1, "pas de repli pour une autre erreur"); assert.match(e.texte("msg-global"), /Impossible de charger/); assert.ok(!/boom/.test(e.texte("msg-global")));
+});
+
+test("PR G : repli de lecture codé dans la page ; confidentialité : rien en localStorage/sessionStorage, console, mesure ni adresse ; textContent seulement ; aucune valeur réelle dans les textes", () => {
+  assert.match(JSCODE, /if \(r\[2\]\.error && U\.colonneAbsente\(r\[2\]\.error\)\)/); assert.match(JSCODE, /select\(COLONNES_REGLAGES_ENTETE\)/); assert.match(JSCODE, /select\(COLONNES_ENTETE\)\.single\(\)/);
+  assert.ok(!/localStorage|sessionStorage|indexedDB|console\.|analytics|innerHTML|insertAdjacentHTML|document\.cookie/i.test(JSCODE + HTML), "confidentialité");
+  assert.ok(!/(location|history)[\s\S]{0,40}(entete|entreprise)/i.test(JSCODE), "rien dans l'adresse");
+  JSCODE.split("\n").filter((l) => /user_id/.test(l)).forEach((l) => assert.ok(/onConflict: "user_id(,code)?"/.test(l), "user_id seulement comme cible de conflit : " + l.trim()));
+  assert.ok(!/compteur_devis/.test(JSCODE), "compteur_devis absent");
+  const visible = [...JSCODE.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]).join(" ") + " " + HTML.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ");
+  assert.ok(!/Imprimerie Exemple|00 00 00 00|Rue Exemple/.test(visible), "aucune valeur d'exemple dans les textes de la page"); assert.ok(!/(?<![\p{L}])(tu|ton|ta|tes|toi)(?![\p{L}-])/iu.test(visible), "vouvoiement");
 });

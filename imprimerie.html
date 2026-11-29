@@ -30,13 +30,17 @@
     width: 100%; min-height: 44px; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
     background: var(--bg); color: var(--white); font-size: 14px; font-family: inherit; min-width: 0;
   }
+  .field textarea {
+    width: 100%; min-height: 88px; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--white); font-size: 14px; font-family: inherit; min-width: 0; resize: vertical; line-height: 1.5;
+  }
   .field .check { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); min-height: 44px; margin-bottom: 0; }
   .field .check input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: #D4AF37; }
   .hint { font-size: 12px; color: var(--text-dim); line-height: 1.5; margin-top: 4px; }
   .invalid { border-color: #EF4444 !important; }
   .err { font-size: 12px; color: #F87171; margin-top: 4px; }
   .err:empty { display: none; }
-  input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--gold-bright); outline-offset: 2px; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--gold-bright); outline-offset: 2px; }
   .tabs { display: flex; gap: 8px; margin: 14px 20px 0; }
   .tab { flex: 1; min-width: 0; min-height: 46px; padding: 0 4px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted); font-size: 13.5px; font-weight: bold; font-family: inherit; cursor: pointer; }
   .tab[aria-selected="true"] { background: var(--gold-bright); color: #0A0A0A; border-color: var(--gold-bright); }
@@ -123,6 +127,7 @@
     <div class="status" id="msg-global" role="status" aria-live="polite"></div>
 
     <div id="panneau-tarifs" role="tabpanel" aria-labelledby="onglet-tarifs">
+      <section class="panel" id="zone-entete"></section>
       <section class="panel" id="zone-papiers"></section>
       <section class="panel" id="zone-etapes"></section>
       <section class="panel" id="zone-reglages"></section>
