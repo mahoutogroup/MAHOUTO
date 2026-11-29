@@ -814,6 +814,15 @@
           "value": "<https://majestepresse.com/conditions-vendeurs.html>; rel=\"canonical\""
         }
       ]
+    },
+    {
+      "source": "/imprimerie.html",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
     }
   ]
 }

@@ -306,10 +306,10 @@ test("imprimerie-calc.js : aucun tarif en dur (seuls des plafonds et des unités
   assert.ok(!/(prix|tarif)\w*\s*[:=]\s*\d/i.test(texte.replace(/var [A-Z_]+ = [^;]*;/g, "")), "aucun prix par défaut");
   assert.ok(!/require\(|XMLHttpRequest|fetch\(|document\.|window\.|\bDate\b|Math\.random|localStorage|supabase/i.test(texte), "pur : ni écran, ni réseau, ni horloge, ni hasard, ni Supabase");
 });
-test("imprimerie-calc.js : nouveau fichier isolé (ni précache, ni page, ni vercel.json, ni api/)", () => {
+test("imprimerie-calc.js : chargé par imprimerie.html seulement (précache v150, en-tête noindex), rien dans api/", () => {
   const root = path.join(__dirname, "..");
-  assert.ok(!/imprimerie/.test(fs.readFileSync(path.join(root, "sw.js"), "utf8")), "pas dans le précache");
-  fs.readdirSync(root).filter((f) => f.endsWith(".html")).forEach((f) => assert.ok(!/imprimerie-calc/.test(fs.readFileSync(path.join(root, f), "utf8")), f + " ne le charge pas"));
-  assert.ok(!/imprimerie/.test(fs.readFileSync(path.join(root, "vercel.json"), "utf8")));
+  assert.ok(fs.readFileSync(path.join(root, "sw.js"), "utf8").includes('"/imprimerie-calc.js"'), "dans le précache avec la page");
+  const pages = fs.readdirSync(root).filter((f) => f.endsWith(".html") && /imprimerie-calc/.test(fs.readFileSync(path.join(root, f), "utf8")));
+  assert.deepStrictEqual(pages, ["imprimerie.html"], "une seule page charge le moteur");
   assert.ok(!fs.readdirSync(path.join(root, "api")).some((f) => /imprimerie/.test(f)), "rien dans api/");
 });
