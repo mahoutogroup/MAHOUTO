@@ -386,3 +386,14 @@ test("imprimerie-utils.js : les nouvelles fonctions ne construisent ni numero ni
   assert.ok(!/(^|[^\w.])(numero|user_id)\s*:/.test(bloc), "aucune clé numero ou user_id construite");
   assert.ok(!/localStorage|sessionStorage|document\.|window\./.test(bloc));
 });
+
+test("libelleLigneCout : « Papier — Détachable (blanc) » devient « Détachable — papier : blanc » ; autres lignes inchangées ; noms avec parenthèses", () => {
+  const { entrees, tarifs, resultat } = f1();
+  const lib = resultat.lignes.map((l) => U.libelleLigneCout(l, entrees.couches));
+  assert.ok(lib.includes("Détachable — papier : blanc") && lib.includes("Souche — papier : rose")); assert.ok(!lib.some((t) => /^Papier — /.test(t)));
+  resultat.lignes.filter((l) => !/^papier_/.test(l.code)).forEach((l) => assert.strictEqual(U.libelleLigneCout(l, entrees.couches), l.libelle));
+  assert.strictEqual(U.libelleLigneCout({ code: "papier_1", libelle: "Papier — Détachable (Chimique blanc (A4))" }, [{ nom: "Détachable", papier: "Chimique blanc (A4)" }]), "Détachable — papier : Chimique blanc (A4)");
+  assert.strictEqual(U.libelleLigneCout({ code: "papier_1", libelle: "Papier — Souche (rose)" }), "Souche — papier : rose", "sans les entrées : lecture du libellé");
+  assert.strictEqual(U.libelleLigneCout({ code: "calque", libelle: "Calque" }), "Calque"); assert.strictEqual(U.libelleLigneCout(null), "");
+  assert.strictEqual(resultat.lignes[0].libelle.startsWith("Papier — "), true, "la ligne du moteur n'est pas modifiée");
+});

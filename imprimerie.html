@@ -75,13 +75,16 @@
   .palier .rm { min-height: 44px; min-width: 44px; border: none; border-radius: 8px; background: rgba(239,68,68,.15); color: #F87171; font-weight: bold; cursor: pointer; font-family: inherit; }
   .avis-calc { margin: 0 20px; }
   .avis-calc:empty { display: none; }
-  .devis-ligne { display: block; width: 100%; text-align: left; min-height: 44px; padding: 10px 0 4px; background: none; border: none; color: inherit; font-family: inherit; cursor: pointer; }
+  .devis-carte { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); margin-top: 10px; }
+  .devis-ligne { display: block; width: 100%; text-align: left; min-height: 44px; padding: 12px 14px 4px; background: none; border: none; color: inherit; font-family: inherit; cursor: pointer; }
   .devis-ligne .i-top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
   .devis-ligne .i-label { font-size: 13.5px; font-weight: bold; overflow-wrap: anywhere; }
   .devis-ligne .i-amount { font-size: 13.5px; font-weight: bold; white-space: nowrap; }
   .devis-ligne .i-detail { font-size: 12px; color: var(--text-dim); margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }
-  .devis-statut { display: flex; align-items: center; gap: 8px; padding: 4px 0 8px; }
-  .devis-statut select { flex: 1; min-width: 0; min-height: 44px; padding: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--white); font-size: 14px; font-family: inherit; }
+  .devis-ouvrir { display: block; width: calc(100% - 28px); margin: 8px 14px 10px; }
+  .devis-statut { display: flex; align-items: center; gap: 8px; padding: 8px 14px 12px; border-top: 1px dashed var(--border); }
+  .devis-statut label { font-size: 12px; color: var(--text-muted); flex: none; }
+  .devis-statut select { flex: 1; min-width: 0; min-height: 44px; padding: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--white); font-size: 14px; font-family: inherit; }
   .filtres { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
   .rech { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
   .hidden { display: none !important; }

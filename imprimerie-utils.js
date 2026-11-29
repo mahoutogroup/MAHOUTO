@@ -609,6 +609,22 @@
     });
   }
 
+  /**
+   * Présentation d'une ligne de coût du moteur : « Papier — Détachable (blanc) » devient « Détachable — papier : blanc ».
+   * Seule la présentation change : la ligne du moteur et les devis enregistrés ne sont jamais modifiés.
+   * couches (facultatif) : les exemplaires des entrées, pour retrouver exactement le nom et le papier.
+   */
+  function libelleLigneCout(ligne, couches) {
+    var l = isObj(ligne) ? ligne : {};
+    var libelle = typeof l.libelle === "string" ? l.libelle : "";
+    var m = /^papier_(\d+)$/.exec(typeof l.code === "string" ? l.code : "");
+    if (!m) return libelle;
+    var c = Array.isArray(couches) ? couches[Number(m[1]) - 1] : null;
+    if (isObj(c) && typeof c.nom === "string" && typeof c.papier === "string" && libelle === "Papier — " + c.nom + " (" + c.papier + ")") return c.nom + " — papier : " + c.papier;
+    var r = /^Papier — (.*?) \((.*)\)$/.exec(libelle);
+    return r ? r[1] + " — papier : " + r[2] : libelle;
+  }
+
   /* ---------- Recherche dans les devis ---------- */
 
   /** Échappe % _ \ pour un « ilike » : ce que la personne tape est cherché tel quel. */
@@ -739,7 +755,7 @@
     octetsUtf8: octetsUtf8, tailleJsonbOctets: tailleJsonbOctets, nettoyerTexte: nettoyerTexte, resultatLisible: resultatLisible,
     construireLigneDevis: construireLigneDevis, ligneDuplication: ligneDuplication, lireEntreesStockees: lireEntreesStockees,
     entreesVersFormulaire: entreesVersFormulaire, entreesPourRecalcul: entreesPourRecalcul, comparerResultats: comparerResultats,
-    echapperRecherche: echapperRecherche, filtreRecherche: filtreRecherche, formatDateFr: formatDateFr, formatEcartFcfa: formatEcartFcfa, formatEcartPoints: formatEcartPoints,
+    libelleLigneCout: libelleLigneCout, echapperRecherche: echapperRecherche, filtreRecherche: filtreRecherche, formatDateFr: formatDateFr, formatEcartFcfa: formatEcartFcfa, formatEcartPoints: formatEcartPoints,
     champVersId: champVersId, libelleChamp: libelleChamp, traduireErreurMoteur: traduireErreurMoteur, traduireAvertissement: traduireAvertissement, traduireErreurBase: traduireErreurBase
   };
 });
