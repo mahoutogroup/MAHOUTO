@@ -397,3 +397,48 @@ test("libelleLigneCout : « Papier — Détachable (blanc) » devient « Détach
   assert.strictEqual(U.libelleLigneCout({ code: "calque", libelle: "Calque" }), "Calque"); assert.strictEqual(U.libelleLigneCout(null), "");
   assert.strictEqual(resultat.lignes[0].libelle.startsWith("Papier — "), true, "la ligne du moteur n'est pas modifiée");
 });
+
+// ====================== PR G : informations de l'en-tête des devis ======================
+const ENTETE_COLS = ["entreprise_nom", "entreprise_telephone", "entreprise_adresse", "entreprise_mentions", "devis_validite_jours", "devis_conditions"];
+const FICTIF = { nom: "Imprimerie Exemple", telephone: "00 00 00 00", adresse: "Rue Exemple", mentions: "RCCM exemple\nIFU exemple", validite: "30", conditions: "Acompte exemple\nDélai exemple" };
+
+test("enteteDepuisFormulaire : six colonnes exactement, jamais user_id, compteur_devis ni dates ; champs vides = null ; validité en entier", () => {
+  const r = U.enteteDepuisFormulaire(FICTIF); assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(Object.keys(r.ligne), ENTETE_COLS); ["user_id", "compteur_devis", "created_at", "updated_at", "id"].forEach((k) => assert.ok(!(k in r.ligne), k));
+  assert.deepStrictEqual(r.ligne, { entreprise_nom: "Imprimerie Exemple", entreprise_telephone: "00 00 00 00", entreprise_adresse: "Rue Exemple", entreprise_mentions: "RCCM exemple\nIFU exemple", devis_validite_jours: 30, devis_conditions: "Acompte exemple\nDélai exemple" });
+  const vide = U.enteteDepuisFormulaire({}); assert.strictEqual(vide.ok, true); assert.deepStrictEqual(Object.values(vide.ligne), [null, null, null, null, null, null], "tout vide = six null");
+  const blancs = U.enteteDepuisFormulaire({ nom: "   ", telephone: "\t", adresse: "\n", mentions: " \n ", validite: " ", conditions: "" }); assert.deepStrictEqual(Object.values(blancs.ligne), [null, null, null, null, null, null], "espaces seuls = null");
+  [undefined, null, 5, "x"].forEach((v) => assert.strictEqual(U.enteteDepuisFormulaire(v).ok, true));
+  assert.strictEqual(U.enteteDepuisFormulaire({ validite: "1 0" }).ligne.devis_validite_jours, 10, "espaces dans le nombre ignorés (comme les autres champs numériques)");
+});
+test("enteteDepuisFormulaire : validité de 1 à 365 (0, 366, négatif, décimale, texte refusés) ; erreur nommée, aucune ligne", () => {
+  ["1", "30", "365", " 365 "].forEach((v) => assert.strictEqual(U.enteteDepuisFormulaire({ validite: v }).ok, true, v));
+  ["0", "366", "-5", "2,5", "abc", "1e2", "99999999999999999999"].forEach((v) => { const r = U.enteteDepuisFormulaire({ validite: v }); assert.strictEqual(r.ok, false, v); assert.strictEqual(r.ligne, null); assert.match(r.erreurs.validite, /^Validité : /); });
+  assert.match(U.enteteDepuisFormulaire({ validite: "0" }).erreurs.validite, /au moins 1/); assert.match(U.enteteDepuisFormulaire({ validite: "366" }).erreurs.validite, /au plus 365/);
+});
+test("enteteDepuisFormulaire : textes coupés aux limites de la base (120, 60, 200, 300, 500 caractères) et nettoyés des caractères de contrôle ; sauts de ligne gardés seulement dans mentions et conditions", () => {
+  const r = U.enteteDepuisFormulaire({ nom: "n".repeat(130), telephone: "1".repeat(70), adresse: "a".repeat(210), mentions: "m".repeat(310), conditions: "c".repeat(510), validite: "10" }).ligne;
+  assert.deepStrictEqual([r.entreprise_nom.length, r.entreprise_telephone.length, r.entreprise_adresse.length, r.entreprise_mentions.length, r.devis_conditions.length], [120, 60, 200, 300, 500]);
+  const emojis = U.enteteDepuisFormulaire({ nom: "😀".repeat(130), mentions: "😀".repeat(310) }).ligne; assert.strictEqual(Array.from(emojis.entreprise_nom).length, 120); assert.strictEqual(Array.from(emojis.entreprise_mentions).length, 300);
+  const sale = U.enteteDepuisFormulaire({ nom: "a\tb\nc\u0000d\u0007e", telephone: "1\n2", adresse: "x\ry", mentions: "l1\r\nl2\rl3\tfin\u0007\u0085", conditions: "  a  \n\n  b\n\n\n" }).ligne;
+  assert.strictEqual(sale.entreprise_nom, "a b c d e"); assert.strictEqual(sale.entreprise_telephone, "1 2"); assert.strictEqual(sale.entreprise_adresse, "x y", "une ligne : aucun saut de ligne");
+  assert.strictEqual(sale.entreprise_mentions, "l1\nl2\nl3 fin", "sauts de ligne gardés (\\r\\n et \\r deviennent \\n), tabulation et contrôle retirés"); assert.strictEqual(sale.devis_conditions, "a\n\nb");
+  [sale.entreprise_nom, sale.entreprise_telephone, sale.entreprise_adresse].forEach((t) => assert.ok(!/[\u0000-\u001F\u007F-\u009F]/.test(t))); [sale.entreprise_mentions, sale.devis_conditions].forEach((t) => assert.ok(!/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/.test(t)));
+  assert.strictEqual(U.nettoyerTexteLong("a\nb", 3), "a\nb"); assert.strictEqual(U.nettoyerTexteLong("a\nb", 2), "a"); assert.strictEqual(U.nettoyerTexteLong(null, 5), "");
+});
+test("formulaireDepuisEntete : ligne -> champs texte ; colonnes absentes ou nulles = champs vides ; aller-retour stable", () => {
+  const ligne = U.enteteDepuisFormulaire(FICTIF).ligne;
+  assert.deepStrictEqual(U.formulaireDepuisEntete(ligne), FICTIF); assert.deepStrictEqual(U.enteteDepuisFormulaire(U.formulaireDepuisEntete(ligne)).ligne, ligne);
+  const vide = { nom: "", telephone: "", adresse: "", mentions: "", validite: "", conditions: "" };
+  [null, undefined, {}, "x", { surplus_defaut: 2 }, { entreprise_nom: null, devis_validite_jours: null }, { devis_validite_jours: "30" }].forEach((v) => assert.deepStrictEqual(U.formulaireDepuisEntete(v), vide));
+});
+test("colonneAbsente et traduireErreurBase(« entete ») : colonnes pas encore créées = « Cette fonction n'est pas encore activée dans votre base. » ; autres erreurs en français ; jamais de texte technique", () => {
+  const absentes = [{ code: "PGRST204", message: "Could not find the 'entreprise_nom' column of 'imprimerie_reglages' in the schema cache" }, { code: "42703", message: "column imprimerie_reglages.entreprise_nom does not exist" }, { message: 'column "devis_conditions" of relation "imprimerie_reglages" does not exist' }, { message: "Could not find the 'x' column of 'y' in the schema cache" }];
+  absentes.forEach((e) => { assert.strictEqual(U.colonneAbsente(e), true); assert.strictEqual(U.traduireErreurBase(e, "entete"), "Cette fonction n'est pas encore activée dans votre base."); });
+  [{ code: "42501", message: "permission denied" }, { code: "23514", message: "check constraint" }, { message: "Failed to fetch" }, null, undefined, {}].forEach((e) => assert.strictEqual(U.colonneAbsente(e), false));
+  assert.match(U.traduireErreurBase({ code: "23514", message: 'violates check constraint "imprimerie_reglages_entete_chk"' }, "entete"), /en dehors des limites/);
+  assert.match(U.traduireErreurBase({ code: "42501", message: "row-level security" }, "entete"), /Action non autorisée/); assert.match(U.traduireErreurBase({ message: "Failed to fetch" }, "entete"), /Pas de connexion internet/);
+  assert.match(U.traduireErreurBase({ code: "XX000", message: "boom" }, "entete"), /n'a pas pu être effectué/);
+  assert.ok(!/PGRST|schema cache|column|does not exist/i.test(U.traduireErreurBase(absentes[0], "entete")));
+  assert.notStrictEqual(U.traduireErreurBase(absentes[0], "lecture"), "Cette fonction n'est pas encore activée dans votre base.", "message réservé à l'enregistrement de l'en-tête");
+});
