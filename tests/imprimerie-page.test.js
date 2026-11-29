@@ -30,10 +30,10 @@ test("noindex : balise meta robots ET en-tête X-Robots-Tag ; page à connexion 
   ["robots-mahouto.txt", "robots-majestepresse.txt"].forEach((f) => assert.ok(!/imprimerie/.test(read(f)), f));
   const og = read("api/_profil-og.js"); assert.ok(!/imprimerie/.test(og), "le plan du site ne connaît que les pages /m/");
 });
-test("précache : la page, ses quatre scripts (dont imprimerie-pdf.js), et cache v155 ou plus ; login-sheet.js déjà précaché", () => {
+test("précache : la page, ses quatre scripts (dont imprimerie-pdf.js), et cache v156 ou plus ; login-sheet.js déjà précaché", () => {
   const sw = read("sw.js");
   ["/imprimerie.html", "/imprimerie-page.js", "/imprimerie-utils.js", "/imprimerie-calc.js", "/imprimerie-pdf.js", "/login-sheet.js", "/config.js"].forEach((f) => assert.ok(sw.includes('"' + f + '"'), f));
-  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[5-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
+  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[6-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
   assert.ok(!/analytics\.js/.test(sw));
 });
 test("accès : visiteur et session anonyme refusés (claim is_anonymous et fournisseur anonymous), message et bouton de connexion existant ; page chargée avec les scripts existants seulement", () => {
@@ -362,14 +362,14 @@ const ouvrirMembre = (o) => ouvrir(Object.assign({ papiers: PAPIERS, tarifs: TAR
 const ouvrirListe = async (c) => { c.cliquer("onglet-devis"); await tick(); };
 const jsonSelects = (c) => c.log.selects.filter((s) => s.table === "imprimerie_devis");
 
-test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v155 exact", () => {
+test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v156 exact", () => {
   assert.match(HTML, /id="onglet-devis"[^>]*>Mes devis</); assert.match(HTML, /id="panneau-devis" role="tabpanel" aria-labelledby="onglet-devis"/); assert.match(HTML, /id="calc-enreg-zone"/);
   assert.match(HTML, /id="calc-avis-zone" role="status" aria-live="polite"/);
   assert.ok(JS.includes('var COLONNES_LISTE = "' + COLS_LISTE + '";')); assert.ok(!JSONB.some((k) => JS.match(/var COLONNES_LISTE = "[^"]*"/)[0].includes(k)));
   assert.match(JS, /var COLONNES_DEVIS = COLONNES_LISTE \+ ", version_calcul, entrees, tarifs_utilises, resultat_detail";/);
   assert.strictEqual((JSCODE.match(/select\(COLONNES_DEVIS\)/g) || []).length, 1, "les colonnes jsonb ne sont lues qu'à un seul endroit : un devis ouvert, par id");
   assert.match(JSCODE, /select\(COLONNES_DEVIS\)\.eq\("id", id\)\.single\(\)/);
-  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v155";/);
+  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v156";/);
   assert.ok(!/localStorage|sessionStorage/.test(JSCODE + HTML), "aucun devis dans le stockage du navigateur");
   assert.ok(!/(location|history)[\s\S]{0,30}(devis|numero)/i.test(JSCODE), "aucun identifiant de devis dans l'adresse");
   assert.match(JSCODE, /typeof window\.confirm !== "function" \|\| !window\.confirm\("Supprimer définitivement le devis n° " \+ d\.numero \+ " \? Cette action est irréversible\."\)/);
@@ -640,7 +640,7 @@ test("PR F : le bouton « Ouvrir » n'est caché par aucune règle de style (lec
   const carte = regle(".devis-carte"); assert.ok(carte && !/overflow|display:\s*none|height/.test(carte), "la carte ne coupe rien");
   assert.ok(!/\.devis-ouvrir[^{]*\{[^}]*(display:\s*none)/.test(css)); assert.match(css, /\.btn \{[^}]*min-height: 44px/);
   const sw = read("sw.js"); assert.match(sw, /if \(url\.pathname\.indexOf\("\/rest\/v1\/imprimerie_"\) === 0\) \{\s*return;\s*\}/); assert.ok(sw.indexOf('"/rest/v1/imprimerie_"') < sw.indexOf('event.request.method === "GET" && isHtmlDocument'), "exclusion avant toute mise en cache");
-  assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v155"/);
+  assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v156"/);
 });
 
 // ====================== PR G : carte « Mon imprimerie » (en-tête des devis) ======================
@@ -652,9 +652,9 @@ const reglagesEcr = (c) => c.log.ecritures.filter((e) => e.table === "imprimerie
 const reglagesSel = (c) => c.log.selects.filter((s) => s.table === "imprimerie_reglages");
 const remplirEntete = (c) => { c.saisir("entete-nom", "  Imprimerie   Exemple "); c.saisir("entete-telephone", "00 00 00 00"); c.saisir("entete-adresse", "Rue Exemple"); c.saisir("entete-mentions", "RCCM exemple\r\nIFU exemple"); c.saisir("entete-validite", "30"); c.saisir("entete-conditions", "Acompte exemple\nDélai exemple"); };
 
-test("PR G : carte « Mon imprimerie » en HAUT de « Mes tarifs » : six champs reliés à leur libellé, aide, bouton « Enregistrer », erreurs annoncées ; cache v155", async () => {
+test("PR G : carte « Mon imprimerie » en HAUT de « Mes tarifs » : six champs reliés à leur libellé, aide, bouton « Enregistrer », erreurs annoncées ; cache v156", async () => {
   assert.ok(HTML.indexOf('id="zone-entete"') > HTML.indexOf('id="panneau-tarifs"') && HTML.indexOf('id="zone-entete"') < HTML.indexOf('id="zone-papiers"'), "carte avant les papiers");
-  assert.match(HTML, /\.field textarea \{[^}]*min-height: 88px/); assert.match(HTML, /textarea:focus-visible/); assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v155";/);
+  assert.match(HTML, /\.field textarea \{[^}]*min-height: 88px/); assert.match(HTML, /textarea:focus-visible/); assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v156";/);
   const c = await ouvrirMembre({}); const z = c.texte("zone-entete");
   assert.ok(z.startsWith("Mon imprimerie")); assert.ok(z.includes("Ces informations apparaîtront sur vos devis en PDF. Elles sont privées : personne d'autre ne peut les voir."));
   ["Nom de l'imprimerie", "Téléphone", "Adresse", "Mentions légales (RCCM, IFU…)", "Validité du devis (en jours)", "Conditions (délai, acompte, paiement…)"].forEach((l) => assert.ok(z.includes(l), l));

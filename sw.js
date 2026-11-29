@@ -2,8 +2,39 @@
 // Hors-ligne ou fichier absent : on retombe sur la marque par défaut, le service worker ne doit jamais échouer ici.
 try { importScripts("/brand.js"); } catch (e) { /* repli : marque par défaut */ }
 
-const CACHE_NAME = "mahoutoplus-shell-v155";
+const CACHE_NAME = "mahoutoplus-shell-v156";
 const SHARE_CACHE_NAME = "mahoutoplus-share-v1";
+
+/* ---------------------------------------------------------
+   SUPABASE : RÉSEAU SEUL (audit du cache, PR sw-audit-cache)
+   Toute requête vers Supabase (/rest/v1/, /auth/v1/, /storage/v1/,
+   /functions/v1/, /realtime) passe directement au réseau : le service
+   worker ne répond pas et n'écrit jamais rien dans le cache. Seule
+   exception possible : une lecture GET SANS en-tête Authorization dont
+   le chemin figure dans SUPABASE_READ_ALLOWLIST (groupe C : données
+   publiques quasi statiques). La liste est VIDE aujourd'hui : le client
+   Supabase envoie toujours un en-tête Authorization, donc aucune lecture
+   n'est éligible. Ne rien y ajouter sans en parler.
+--------------------------------------------------------- */
+const SUPABASE_READ_ALLOWLIST = [];
+const SUPABASE_PATH_RE = /^\/(rest\/v1|auth\/v1|storage\/v1|functions\/v1|realtime)(\/|$)/;
+const SUPABASE_HOST_RE = /(^|\.)supabase\.(co|in)$/i;
+
+function isSupabaseUrl(url) {
+  return SUPABASE_HOST_RE.test(url.hostname) || SUPABASE_PATH_RE.test(url.pathname);
+}
+
+/* true = le service worker ne doit pas toucher à cette requête (ni répondre, ni mettre en cache) */
+function mustBypassCache(request) {
+  const url = new URL(request.url);
+  if (request.method !== "GET") return true;
+  if (request.headers && request.headers.has("Authorization")) return true;
+  if (url.pathname.indexOf("/auth/v1/") === 0) return true;
+  if (isSupabaseUrl(url)) {
+    return !SUPABASE_READ_ALLOWLIST.some((prefix) => url.pathname.indexOf(prefix) === 0);
+  }
+  return false;
+}
 
 const APP_SHELL = [
   "/",
@@ -161,6 +192,16 @@ self.addEventListener("activate", event => {
           return undefined;
         })
       );
+    }).then(async () => {
+      // Ceinture et bretelles : si une entrée de lecture Supabase subsistait
+      // dans le cache courant, on la supprime.
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const requests = await cache.keys();
+        await Promise.all(requests
+          .filter((r) => isSupabaseUrl(new URL(r.url)))
+          .map((r) => cache.delete(r)));
+      } catch (e) { /* sans bruit */ }
     }).then(() => self.clients.claim())
   );
 });
@@ -387,6 +428,15 @@ self.addEventListener("fetch", event => {
    */
 
   if (url.pathname.indexOf("/rest/v1/imprimerie_") === 0) {
+    return;
+  }
+
+  /*
+   * Règle générale : Supabase en réseau seul, requêtes avec Authorization
+   * et requêtes non-GET jamais interceptées ni mises en cache.
+   */
+
+  if (mustBypassCache(event.request)) {
     return;
   }
 
