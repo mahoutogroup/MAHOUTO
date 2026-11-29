@@ -9,6 +9,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 const U = require("../imprimerie-utils");
 const Calc = require("../imprimerie-calc");
+const Pdf = require("../imprimerie-pdf");
+const JSPDF = require("../assets/jspdf.umd.min.js").jsPDF;
 
 const root = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
@@ -28,18 +30,18 @@ test("noindex : balise meta robots ET en-tête X-Robots-Tag ; page à connexion 
   ["robots-mahouto.txt", "robots-majestepresse.txt"].forEach((f) => assert.ok(!/imprimerie/.test(read(f)), f));
   const og = read("api/_profil-og.js"); assert.ok(!/imprimerie/.test(og), "le plan du site ne connaît que les pages /m/");
 });
-test("précache : la page, ses trois scripts, et cache v154 ou plus ; login-sheet.js déjà précaché", () => {
+test("précache : la page, ses quatre scripts (dont imprimerie-pdf.js), et cache v155 ou plus ; login-sheet.js déjà précaché", () => {
   const sw = read("sw.js");
-  ["/imprimerie.html", "/imprimerie-page.js", "/imprimerie-utils.js", "/imprimerie-calc.js", "/login-sheet.js", "/config.js"].forEach((f) => assert.ok(sw.includes('"' + f + '"'), f));
-  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[4-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
+  ["/imprimerie.html", "/imprimerie-page.js", "/imprimerie-utils.js", "/imprimerie-calc.js", "/imprimerie-pdf.js", "/login-sheet.js", "/config.js"].forEach((f) => assert.ok(sw.includes('"' + f + '"'), f));
+  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[5-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
   assert.ok(!/analytics\.js/.test(sw));
 });
 test("accès : visiteur et session anonyme refusés (claim is_anonymous et fournisseur anonymous), message et bouton de connexion existant ; page chargée avec les scripts existants seulement", () => {
   assert.match(JSCODE, /utilisateur\.is_anonymous !== true/); assert.match(JSCODE, /utilisateur\.app_metadata\.provider === "anonymous"/);
   assert.ok(JS.includes("Connectez-vous pour utiliser la gestion de l'imprimerie.")); assert.match(JSCODE, /window\.MahoutoLogin\.open\(/);
   const scripts = [...HTML.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(scripts.filter((s) => !/^https:/.test(s)), ["brand.js", "theme-toggle.js", "config.js", "login-sheet.js", "imprimerie-calc.js", "imprimerie-utils.js", "imprimerie-page.js"]);
-  assert.ok(scripts.indexOf("imprimerie-calc.js") < scripts.indexOf("imprimerie-utils.js") && scripts.indexOf("imprimerie-utils.js") < scripts.indexOf("imprimerie-page.js") && scripts.indexOf("login-sheet.js") < scripts.indexOf("imprimerie-page.js"));
+  assert.deepStrictEqual(scripts.filter((s) => !/^https:/.test(s)), ["brand.js", "theme-toggle.js", "config.js", "login-sheet.js", "imprimerie-calc.js", "imprimerie-utils.js", "imprimerie-pdf.js", "imprimerie-page.js"]);
+  assert.ok(scripts.indexOf("imprimerie-calc.js") < scripts.indexOf("imprimerie-utils.js") && scripts.indexOf("imprimerie-utils.js") < scripts.indexOf("imprimerie-pdf.js") && scripts.indexOf("imprimerie-pdf.js") < scripts.indexOf("imprimerie-page.js") && scripts.indexOf("login-sheet.js") < scripts.indexOf("imprimerie-page.js"));
   const urls = [...(HTML + JS).matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => m[0]);
   assert.deepStrictEqual(urls, ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"], "aucune URL externe nouvelle");
   const lib = read("mes-achats.html").match(/<script src="(https:\/\/cdn\.jsdelivr[^"]+)" integrity="([^"]+)" crossorigin="anonymous">/); assert.ok(lib && HTML.includes('src="' + lib[1] + '" integrity="' + lib[2] + '" crossorigin="anonymous"'), "même bibliothèque figée, avec empreinte, que les autres pages");
@@ -70,8 +72,9 @@ test("aucune valeur réelle ni tarif dans les textes ; vouvoiement ; mots simple
   assert.match(JS, /el\("label", \{ for: id, text: libelle \}\)/); assert.match(JS, /role: "alert"/);
   assert.ok(HTML.indexOf('<meta name="viewport" content="width=device-width, initial-scale=1.0">') > 0); assert.match(HTML, /<html lang="fr">/);
 });
-test("la page n'a pas d'export : pas de PDF ni de Word (PR suivante) ; elle lit les quatre tables imprimerie_*", () => {
-  assert.ok(!/jspdf|jsPDF|\.pdf|Word|docx/i.test(JSCODE + HTML.replace(/<style[\s\S]*?<\/style>/, "")));
+test("la page n'a pas d'export Word ; le PDF est chargé à la demande depuis notre fichier seulement (PR H) ; elle lit les quatre tables imprimerie_*", () => {
+  assert.ok(!/Word|docx/i.test(JSCODE + HTML.replace(/<style[\s\S]*?<\/style>/, "")));
+  assert.ok(!/jspdf|jsPDF/i.test(HTML), "la page HTML ne charge jamais jsPDF au démarrage");
   assert.ok(!/bientôt|prochainement/i.test(HTML + JS), "aucun texte d'annonce");
   assert.deepStrictEqual([...new Set([...JSCODE.matchAll(/supabase\s*\.from\("(imprimerie_\w+)"\)/g)].map((m) => m[1]))].sort(), ["imprimerie_devis", "imprimerie_papiers", "imprimerie_reglages", "imprimerie_tarifs"]);
 });
@@ -105,8 +108,11 @@ async function ouvrir(o) {
   const rootEl = makeEl("body"), statiques = {};
   ids.forEach((i) => { const e = makeEl(i.startsWith("btn") || i.startsWith("onglet") ? "button" : "div"); e.attrs.id = i; statiques[i] = e; rootEl.appendChild(e); });
   ["bloc-acces", "app", "panneau-calc", "panneau-devis", "devis-vue-zone", "calc-enreg-zone"].forEach((i) => statiques[i].classes.add("hidden"));
-  const document = { createElement: makeEl, getElementById: (id) => { let r = null; walk(rootEl, (n) => { if (n.attrs.id === id) r = n; }); return r; } };
-  const log = { from: [], ecritures: [], selects: [], messages: [], connexions: 0, confirmations: [] };
+  const log = { from: [], ecritures: [], selects: [], messages: [], connexions: 0, confirmations: [], scripts: [], telechargements: [], blobs: [], partages: [], revoques: [] };
+  // PR H : <head> qui « charge » un script ajouté (jsPDF du dépôt, ou un échec simulé) ; <a download> qui enregistre le téléchargement
+  const headEl = makeEl("head");
+  headEl.appendChild = (sc) => { sc.parent = headEl; headEl.children.push(sc); log.scripts.push(sc.src); setTimeout(() => { if (o.jspdfEchec) sc.onerror && sc.onerror(); else { window.jspdf = { jsPDF: JSPDF }; sc.onload && sc.onload(); } }, 1); return sc; };
+  const document = { head: headEl, body: rootEl, createElement: (t) => { const e = makeEl(t); if (t === "a") e.click = () => log.telechargements.push({ href: e.href, download: e.download }); return e; }, getElementById: (id) => { let r = null; walk(rootEl, (n) => { if (n.attrs.id === id) r = n; }); return r; } };
   const devisStore = (o.devis || []).map((d) => JSON.parse(JSON.stringify(d))); log.devisStore = devisStore;
   const proj = (row, cols) => { const out = {}; String(cols).split(",").map((x) => x.trim()).filter(Boolean).forEach((k) => { out[k] = row[k]; }); return out; };
   // « ilike » de la base : \x = x tel quel, % = joker, _ = un caractère ; le filtre « or » est lu comme PostgREST (valeurs entre guillemets, \\ et \" échappés)
@@ -171,9 +177,11 @@ async function ouvrir(o) {
   };
   const user = o.session === "membre" ? { id: "u1" } : o.session === "anonyme" ? { id: "u2", is_anonymous: true } : o.session === "provider" ? { id: "u3", app_metadata: { provider: "anonymous" } } : null;
   const client = { from: (t) => { log.from.push(t); return builder(t); }, auth: { getSession: async () => ({ data: { session: user ? { user } : null } }), onAuthStateChange() {} } };
-  const window = { ImprimerieUtils: U, ImprimerieCalc: Calc, MAHOUTO_CONFIG: { SUPABASE_URL: "https://x.test", SUPABASE_ANON_KEY: "cle-fictive" }, supabase: { createClient: () => client },
+  const window = { ImprimerieUtils: U, ImprimerieCalc: Calc, ImprimerieDevisPdf: Pdf, MAHOUTO_CONFIG: { SUPABASE_URL: "https://x.test", SUPABASE_ANON_KEY: "cle-fictive" }, supabase: { createClient: () => client },
     MahoutoLogin: { open: (opts) => { log.connexions++; log.loginOpts = opts; } }, confirm: (m) => { log.confirmations.push(m); return o.confirmer; } };
-  vm.runInNewContext(JS, { window, document, Array, Object, String, Number, Promise, JSON, Math, Date });
+  const nav = o.partage ? { canShare: () => o.partage !== "refuse", share: async (d) => { log.partages.push(d); if (o.partage === "annule") { const e = new Error("annulé"); e.name = "AbortError"; throw e; } } } : undefined;
+  const URLfaux = { createObjectURL: (b) => { log.blobs.push(b); return "blob:fictif-" + log.blobs.length; }, revokeObjectURL: (u) => log.revoques.push(u) };
+  vm.runInNewContext(JS, { window, document, navigator: nav, File: o.sansFile ? undefined : File, Blob, URL: URLfaux, setTimeout, Array, Object, String, Number, Promise, JSON, Math, Date });
   await tick(30);
   return { document, statiques, log, window, rootEl, texte: (id) => (document.getElementById(id) || { textContent: "" }).textContent, el: (id) => document.getElementById(id), saisir: (id, v) => { const e = document.getElementById(id); e.value = v; fire(e, "input"); }, cocher: (id, v) => { const e = document.getElementById(id); e.checked = v; fire(e, "change"); }, cliquer: (id) => fire(document.getElementById(id), "click") };
 }
@@ -354,14 +362,14 @@ const ouvrirMembre = (o) => ouvrir(Object.assign({ papiers: PAPIERS, tarifs: TAR
 const ouvrirListe = async (c) => { c.cliquer("onglet-devis"); await tick(); };
 const jsonSelects = (c) => c.log.selects.filter((s) => s.table === "imprimerie_devis");
 
-test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v154 exact", () => {
+test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v155 exact", () => {
   assert.match(HTML, /id="onglet-devis"[^>]*>Mes devis</); assert.match(HTML, /id="panneau-devis" role="tabpanel" aria-labelledby="onglet-devis"/); assert.match(HTML, /id="calc-enreg-zone"/);
   assert.match(HTML, /id="calc-avis-zone" role="status" aria-live="polite"/);
   assert.ok(JS.includes('var COLONNES_LISTE = "' + COLS_LISTE + '";')); assert.ok(!JSONB.some((k) => JS.match(/var COLONNES_LISTE = "[^"]*"/)[0].includes(k)));
   assert.match(JS, /var COLONNES_DEVIS = COLONNES_LISTE \+ ", version_calcul, entrees, tarifs_utilises, resultat_detail";/);
   assert.strictEqual((JSCODE.match(/select\(COLONNES_DEVIS\)/g) || []).length, 1, "les colonnes jsonb ne sont lues qu'à un seul endroit : un devis ouvert, par id");
   assert.match(JSCODE, /select\(COLONNES_DEVIS\)\.eq\("id", id\)\.single\(\)/);
-  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v154";/);
+  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v155";/);
   assert.ok(!/localStorage|sessionStorage/.test(JSCODE + HTML), "aucun devis dans le stockage du navigateur");
   assert.ok(!/(location|history)[\s\S]{0,30}(devis|numero)/i.test(JSCODE), "aucun identifiant de devis dans l'adresse");
   assert.match(JSCODE, /typeof window\.confirm !== "function" \|\| !window\.confirm\("Supprimer définitivement le devis n° " \+ d\.numero \+ " \? Cette action est irréversible\."\)/);
@@ -632,7 +640,7 @@ test("PR F : le bouton « Ouvrir » n'est caché par aucune règle de style (lec
   const carte = regle(".devis-carte"); assert.ok(carte && !/overflow|display:\s*none|height/.test(carte), "la carte ne coupe rien");
   assert.ok(!/\.devis-ouvrir[^{]*\{[^}]*(display:\s*none)/.test(css)); assert.match(css, /\.btn \{[^}]*min-height: 44px/);
   const sw = read("sw.js"); assert.match(sw, /if \(url\.pathname\.indexOf\("\/rest\/v1\/imprimerie_"\) === 0\) \{\s*return;\s*\}/); assert.ok(sw.indexOf('"/rest/v1/imprimerie_"') < sw.indexOf('event.request.method === "GET" && isHtmlDocument'), "exclusion avant toute mise en cache");
-  assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v154"/);
+  assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v155"/);
 });
 
 // ====================== PR G : carte « Mon imprimerie » (en-tête des devis) ======================
@@ -644,9 +652,9 @@ const reglagesEcr = (c) => c.log.ecritures.filter((e) => e.table === "imprimerie
 const reglagesSel = (c) => c.log.selects.filter((s) => s.table === "imprimerie_reglages");
 const remplirEntete = (c) => { c.saisir("entete-nom", "  Imprimerie   Exemple "); c.saisir("entete-telephone", "00 00 00 00"); c.saisir("entete-adresse", "Rue Exemple"); c.saisir("entete-mentions", "RCCM exemple\r\nIFU exemple"); c.saisir("entete-validite", "30"); c.saisir("entete-conditions", "Acompte exemple\nDélai exemple"); };
 
-test("PR G : carte « Mon imprimerie » en HAUT de « Mes tarifs » : six champs reliés à leur libellé, aide, bouton « Enregistrer », erreurs annoncées ; cache v154", async () => {
+test("PR G : carte « Mon imprimerie » en HAUT de « Mes tarifs » : six champs reliés à leur libellé, aide, bouton « Enregistrer », erreurs annoncées ; cache v155", async () => {
   assert.ok(HTML.indexOf('id="zone-entete"') > HTML.indexOf('id="panneau-tarifs"') && HTML.indexOf('id="zone-entete"') < HTML.indexOf('id="zone-papiers"'), "carte avant les papiers");
-  assert.match(HTML, /\.field textarea \{[^}]*min-height: 88px/); assert.match(HTML, /textarea:focus-visible/); assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v154";/);
+  assert.match(HTML, /\.field textarea \{[^}]*min-height: 88px/); assert.match(HTML, /textarea:focus-visible/); assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v155";/);
   const c = await ouvrirMembre({}); const z = c.texte("zone-entete");
   assert.ok(z.startsWith("Mon imprimerie")); assert.ok(z.includes("Ces informations apparaîtront sur vos devis en PDF. Elles sont privées : personne d'autre ne peut les voir."));
   ["Nom de l'imprimerie", "Téléphone", "Adresse", "Mentions légales (RCCM, IFU…)", "Validité du devis (en jours)", "Conditions (délai, acompte, paiement…)"].forEach((l) => assert.ok(z.includes(l), l));
@@ -717,4 +725,82 @@ test("PR G : repli de lecture codé dans la page ; confidentialité : rien en lo
   assert.ok(!/compteur_devis/.test(JSCODE), "compteur_devis absent");
   const visible = [...JSCODE.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]).join(" ") + " " + HTML.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ");
   assert.ok(!/Imprimerie Exemple|00 00 00 00|Rue Exemple/.test(visible), "aucune valeur d'exemple dans les textes de la page"); assert.ok(!/(?<![\p{L}])(tu|ton|ta|tes|toi)(?![\p{L}-])/iu.test(visible), "vouvoiement");
+});
+
+// ====================== PR H : PDF du devis pour le client ======================
+const ouvrirDevisN = async (n, o, extra) => { const c = await ouvrirMembre(Object.assign({ devis: [devisFictif(n, extra)] }, o || {})); await ouvrirListe(c); fire(lignes(c)[0], "click"); await tick(); return c; };
+const PDF_CODE = (() => { const i = JSCODE.indexOf("var jspdfPret = null;"); return JSCODE.slice(i, JSCODE.indexOf("function recalculerVue()")); })();
+const ENTETE_PDF = { entreprise_nom: "Imprimerie Exemple", entreprise_telephone: "00 00 00 00", entreprise_adresse: "Rue Exemple", entreprise_mentions: "RCCM exemple", devis_validite_jours: 30, devis_conditions: "Acompte exemple" };
+const AIDE_ENTETE = "Complétez « Mon imprimerie » dans « Mes tarifs » pour un devis plus professionnel.";
+const MSG_SANS_PRIX = "Ce devis n'a pas de prix de vente : saisissez-en un dans le calculateur, puis enregistrez-le.";
+const octetsDuBlob = async (b) => Buffer.from(await b.arrayBuffer());
+
+test("PR H : détail d'un devis : « Télécharger le PDF » ; « Partager » seulement si le téléphone sait partager un fichier ; l'aide « Mon imprimerie » quand le nom est absent", async () => {
+  const c = await ouvrirDevisN(7);
+  assert.ok(boutonVue(c, "Télécharger le PDF"), "bouton télécharger"); assert.strictEqual(boutonVue(c, "Partager"), null, "pas de partage possible : bouton masqué");
+  assert.ok(c.texte("devis-pdf-zone").includes("n'est envoyé nulle part") && c.texte("devis-pdf-zone").includes(AIDE_ENTETE), "aide affichée : « Mon imprimerie » est vide");
+  const c2 = await ouvrirDevisN(7, { partage: "ok" }); assert.ok(boutonVue(c2, "Partager"), "partage possible : bouton visible");
+  const c3 = await ouvrirDevisN(7, { partage: "refuse" }); assert.strictEqual(boutonVue(c3, "Partager"), null, "canShare refuse les fichiers : masqué");
+  const c4 = await ouvrirDevisN(7, { partage: "ok", sansFile: true }); assert.strictEqual(boutonVue(c4, "Partager"), null, "pas de File : masqué");
+  const c5 = await ouvrirDevisN(7, { reglages: Object.assign({}, REGLAGES_FICTIFS, ENTETE_PDF) }); assert.ok(boutonVue(c5, "Télécharger le PDF")); assert.ok(!c5.texte("devis-pdf-zone").includes(AIDE_ENTETE), "nom renseigné : pas d'aide");
+  const c6 = await ouvrirDevisN(7, { reglages: Object.assign({}, REGLAGES_FICTIFS, ENTETE_PDF, { entreprise_nom: "   " }) }); assert.ok(c6.texte("devis-pdf-zone").includes(AIDE_ENTETE), "nom fait d'espaces = absent");
+});
+test("PR H : devis sans prix de vente (null ou 0) : le bouton est remplacé par le message ; aucun PDF possible", async () => {
+  for (const prix of [null, 0]) {
+    const c = await ouvrirDevisN(7, {}, { prix_total: prix });
+    assert.strictEqual(boutonVue(c, "Télécharger le PDF"), null); assert.strictEqual(boutonVue(c, "Partager"), null); assert.ok(c.texte("devis-pdf-zone").includes(MSG_SANS_PRIX), c.texte("devis-pdf-zone"));
+    assert.ok(!c.texte("devis-pdf-zone").includes(AIDE_ENTETE), "pas d'aide quand il n'y a pas de PDF");
+  }
+});
+test("PR H : « Télécharger le PDF » : jsPDF chargé au clic seulement, depuis notre fichier ; vrai PDF « Devis-N.pdf » ; aucune écriture ni requête réseau en plus ; confidentialité du fichier produit", async () => {
+  const c = await ouvrirDevisN(7, { reglages: Object.assign({}, REGLAGES_FICTIFS, ENTETE_PDF) });
+  assert.strictEqual(c.log.scripts.length, 0, "jsPDF n'est PAS chargé à l'ouverture de la page ni du détail"); assert.strictEqual(c.window.jspdf, undefined);
+  const avantFrom = c.log.from.length, avantEcr = c.log.ecritures.length;
+  fire(boutonVue(c, "Télécharger le PDF"), "click"); await tick(40);
+  assert.deepStrictEqual(c.log.scripts, ["assets/jspdf.umd.min.js"], "chargé au clic, fichier du dépôt seulement");
+  assert.strictEqual(c.log.telechargements.length, 1); assert.strictEqual(c.log.telechargements[0].download, "Devis-7.pdf"); assert.ok(/^blob:/.test(c.log.telechargements[0].href));
+  assert.strictEqual(c.log.from.length, avantFrom, "aucune requête de plus"); assert.strictEqual(c.log.ecritures.length, avantEcr, "aucune écriture");
+  assert.ok(c.texte("msg-global").includes("PDF du devis n° 7 prêt (Devis-7.pdf)."), c.texte("msg-global"));
+  const pdf = await octetsDuBlob(c.log.blobs[0]); assert.strictEqual(pdf.slice(0, 5).toString("latin1"), "%PDF-"); assert.strictEqual(c.log.blobs[0].type, "application/pdf");
+  const texte = Pdf.textesDuModele(Pdf.modeleDocument(c.log.devisStore[0], ENTETE_PDF, new Date())).join(" "); assert.ok(texte.includes("7 000") && !texte.includes("5 580") && !texte.includes("1 420"));
+  assert.ok(!c.statiques["devis-vue-zone"].classes.has("hidden"), "le devis reste affiché");
+  fire(boutonVue(c, "Télécharger le PDF"), "click"); await tick(40); assert.strictEqual(c.log.scripts.length, 1, "jsPDF n'est chargé qu'une fois"); assert.strictEqual(c.log.telechargements.length, 2);
+});
+test("PR H : le nom du fichier ne contient jamais le nom du client ni un titre : « Devis-N.pdf » seulement", async () => {
+  const c = await ouvrirDevisN(12, {}, { client_nom: "Client Secret Exemple", titre: "Titre Secret" });
+  fire(boutonVue(c, "Télécharger le PDF"), "click"); await tick(40);
+  assert.deepStrictEqual(c.log.telechargements.map((t) => t.download), ["Devis-12.pdf"]); assert.ok(!/Secret|Client|Titre/.test(JSON.stringify(c.log.telechargements)));
+});
+test("PR H : « Partager » : le fichier PDF part dans la feuille de partage du téléphone (File « Devis-N.pdf », type PDF) ; annulation = silence ; échec = message en français", async () => {
+  const c = await ouvrirDevisN(7, { partage: "ok" });
+  fire(boutonVue(c, "Partager"), "click"); await tick(40);
+  assert.strictEqual(c.log.partages.length, 1); const f = c.log.partages[0].files[0]; assert.strictEqual(f.name, "Devis-7.pdf"); assert.strictEqual(f.type, "application/pdf"); assert.strictEqual((await octetsDuBlob(f)).slice(0, 5).toString("latin1"), "%PDF-");
+  assert.strictEqual(c.log.telechargements.length, 0, "partager ne télécharge rien"); assert.ok(!/Client|Devis fictif/.test(JSON.stringify({ t: c.log.partages[0].title, x: c.log.partages[0].text })), "le titre du partage ne contient pas de nom de client");
+  const c2 = await ouvrirDevisN(7, { partage: "annule" }); fire(boutonVue(c2, "Partager"), "click"); await tick(40); assert.strictEqual(c2.texte("msg-global"), "", "annulation : aucun message d'erreur"); assert.ok(!c2.el("msg-global").classes.has("error"));
+});
+test("PR H : jsPDF introuvable (hors ligne, jamais chargé) : message clair, aucun repli vers un CDN, la page reste utilisable ; réessayer recharge le fichier", async () => {
+  const c = await ouvrirDevisN(7, { jspdfEchec: true });
+  fire(boutonVue(c, "Télécharger le PDF"), "click"); await tick(40);
+  assert.ok(c.texte("msg-global").includes("Le PDF n'a pas pu être préparé. Vérifiez votre connexion puis réessayez."), c.texte("msg-global")); assert.ok(c.el("msg-global").classes.has("error"));
+  assert.deepStrictEqual(c.log.scripts, ["assets/jspdf.umd.min.js"], "un seul essai, sur notre fichier : aucun CDN"); assert.strictEqual(c.log.telechargements.length, 0);
+  fire(boutonVue(c, "Télécharger le PDF"), "click"); await tick(40); assert.strictEqual(c.log.scripts.length, 2, "un nouvel essai est possible"); assert.ok(boutonVue(c, "Télécharger le PDF"));
+});
+test("PR H : code du PDF dans la page : jsPDF seulement au clic et depuis assets/jspdf.umd.min.js ; aucune URL externe, aucun CDN, aucun fetch ; aucun stockage, console, mesure ni adresse", () => {
+  assert.ok(PDF_CODE.length > 500, "bloc PDF repéré");
+  assert.ok(!/https?:|\/\/cdn|jsdelivr|unpkg|cdnjs/i.test(PDF_CODE + HTML.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase[^>]*><\/script>/, "")), "aucun CDN pour le PDF");
+  assert.deepStrictEqual([...PDF_CODE.matchAll(/"([^"]*\.js)"/g)].map((m) => m[1]), ["assets/jspdf.umd.min.js"], "un seul fichier de PDF, le nôtre");
+  assert.ok(!/jspdf/i.test(JSCODE.replace(PDF_CODE, "")), "jsPDF n'est mentionné nulle part en dehors du bloc déclenché par le clic");
+  assert.ok(!/jspdf|jsPDF/i.test(HTML), "jamais chargé par la page au démarrage");
+  assert.match(PDF_CODE, /function chargerJsPdf\(\)/); assert.ok(/addEventListener\("click", function \(\) \{ produirePdf\(d, false\)/.test(PDF_CODE) && /addEventListener\("click", function \(\) \{ produirePdf\(d, true\)/.test(PDF_CODE));
+  assert.ok(!/localStorage|sessionStorage|indexedDB|console\.|analytics|sendBeacon|fetch\(|XMLHttpRequest|location\.|history\.|innerHTML/.test(PDF_CODE), "rien en stockage, journal, mesure, réseau, adresse");
+  assert.ok(!/client_nom|titre/.test(PDF_CODE.slice(PDF_CODE.indexOf("async function produirePdf"))), "ni client ni titre dans la production du fichier ou du partage");
+});
+test("PR H : accès inchangé : visiteur et session anonyme n'atteignent jamais un devis ni le PDF ; PDF produit par le navigateur seulement (aucun fichier dans api/)", async () => {
+  for (const session of ["aucune", "anonyme", "provider"]) { const c = await ouvrir({ session }); assert.strictEqual(c.log.from.length, 0); assert.strictEqual(c.el("btn-pdf-telecharger"), null); assert.strictEqual(c.log.scripts.length, 0); }
+  assert.strictEqual(fs.readdirSync(path.join(root, "api")).filter((f) => /imprimerie|pdf/i.test(f)).length, 0, "aucune fonction Vercel pour le PDF");
+});
+test("PR H : textes de l'écran PDF : vouvoiement, mots simples, aucune valeur réelle", () => {
+  const textes = [...PDF_CODE.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]).join(" ");
+  assert.ok(!/(?<![\p{L}])(tu|ton|ta|tes|toi|réessaie|vérifie)(?![\p{L}-])/iu.test(textes)); assert.ok(textes.includes(MSG_SANS_PRIX) && textes.includes(AIDE_ENTETE));
+  FICTIFS.forEach((n) => assert.ok(!new RegExp("(?<![\\w.,-])" + n + "(?![\\w,])").test(textes), n));
 });

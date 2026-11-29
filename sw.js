@@ -2,7 +2,7 @@
 // Hors-ligne ou fichier absent : on retombe sur la marque par défaut, le service worker ne doit jamais échouer ici.
 try { importScripts("/brand.js"); } catch (e) { /* repli : marque par défaut */ }
 
-const CACHE_NAME = "mahoutoplus-shell-v154";
+const CACHE_NAME = "mahoutoplus-shell-v155";
 const SHARE_CACHE_NAME = "mahoutoplus-share-v1";
 
 const APP_SHELL = [
@@ -58,6 +58,7 @@ const APP_SHELL = [
   "/imprimerie-page.js",
   "/imprimerie-utils.js",
   "/imprimerie-calc.js",
+  "/imprimerie-pdf.js",
   "/qrcode-generator.js",
   "/share.html",
   "/manifest.json",
