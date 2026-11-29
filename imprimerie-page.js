@@ -6,6 +6,9 @@
      imprimerie_* tant que la personne n'est pas un membre.
    - Données : tables imprimerie_reglages, imprimerie_papiers, imprimerie_tarifs (RLS : chaque membre ne voit que ses lignes).
      Le navigateur n'envoie JAMAIS le propriétaire (user_id vaut auth.uid() par défaut), ni compteur_devis, created_at, updated_at.
+   - Devis : table imprimerie_devis. Le navigateur n'envoie JAMAIS numero (attribué par la base), user_id, id, created_at ni updated_at. La liste ne lit
+     JAMAIS les trois colonnes jsonb (entrees, tarifs_utilises, resultat_detail) : elles ne sont lues que pour UN devis ouvert. Un devis ouvert est
+     affiché tel qu'enregistré (jamais recalculé tout seul). Le brouillon en cours reste en mémoire de la page (aucun stockage navigateur).
    - Calcul : côté navigateur, avec imprimerie-calc.js (aucun appel réseau pour calculer).
    - Confidentialité : aucun tarif en localStorage ni dans l'adresse, aucun journal console, aucun outil de mesure sur cette page.
    - Tout texte dynamique passe par textContent : aucun innerHTML.
@@ -19,11 +22,18 @@
   var COLONNES_PAPIER = "id, nom, type, grammage, largeur_mm, hauteur_mm, mode_prix, prix, actif";
   var COLONNES_TARIF = "code, config, actif";
   var COLONNES_REGLAGES = "surplus_defaut, arrondi_prix, mode_prix, valeur_prix_bp, prix_minimum_devis";
+  var COLONNES_LISTE = "id, numero, titre, client_nom, statut, carnets, cout, prix_total, resultat, created_at, updated_at";
+  var COLONNES_DEVIS = COLONNES_LISTE + ", version_calcul, entrees, tarifs_utilises, resultat_detail";
 
   var supabase = null;
   var donnees = { papiers: [], tarifs: [], reglages: null };
   var chargees = false, occupe = false, edition = null;
   var calc = { couches: [], autres: [], valeurs: {} };
+  function etatDevisVide() { return { lignes: [], plus: false, filtre: "", recherche: "", aJour: false, vue: null, ouvert: null, seq: 0 }; }
+  var devis = etatDevisVide();          // liste, devis affiché, devis ouvert dans le calculateur (en mémoire seulement)
+  var dernierCalcul = null;             // dernier calcul valide : { entrees, tarifs, resultat } (ce que le moteur a reçu et rendu)
+  var avisPapiers = [];                 // papiers d'un devis rouvert qui n'existent plus
+  var instantane = "", ongletCourant = "tarifs";
 
   /* ---------- Aides d'affichage ---------- */
 
@@ -532,8 +542,7 @@
 
   function boite(classe, texte) { return el("div", { class: "box " + classe, text: texte }); }
 
-  function afficherResultat(res, entrees) {
-    var zone = $("calc-resultat-zone");
+  function afficherResultat(res, zone) {
     vider(zone);
     zone.appendChild(el("h2", { text: "Résultat" }));
     (res.avertissements || []).forEach(function (a) { zone.appendChild(boite("warn", U.traduireAvertissement(a))); });
@@ -580,6 +589,12 @@
   }
 
   function recalculer() {
+    dernierCalcul = null;
+    calculer();
+    majEnregistrement(); majAvisCalc();
+  }
+
+  function calculer() {
     var zone = $("calc-resultat-zone");
     if (!zone) return;
     nettoyerErreursCalcul();
@@ -601,7 +616,8 @@
     try { res = Calc.calculerDevis(conv.entrees, tarifs); } catch (e) { res = null; }
     if (!res) { zone.appendChild(boite("error", "Le calcul n'a pas pu être effectué. Vérifiez vos saisies puis réessayez.")); return; }
     if (!res.ok) { afficherErreursMoteur(res); return; }
-    afficherResultat(res, conv.entrees);
+    afficherResultat(res, zone);
+    dernierCalcul = { entrees: conv.entrees, tarifs: tarifs, resultat: res };
   }
 
   function majCalculateur() {
@@ -614,7 +630,7 @@
       zone.appendChild(el("h2", { text: "Réglez d'abord vos tarifs" }));
       zone.appendChild(el("p", { text: "Aucun tarif n'est encore réglé. Ajoutez vos papiers et vos étapes dans « Mes tarifs », puis revenez ici." }));
       var aller = el("button", { type: "button", class: "btn btn-gold", text: "Aller à « Mes tarifs »" });
-      aller.addEventListener("click", function () { choisirOnglet("tarifs"); });
+      aller.addEventListener("click", function () { allerOnglet("tarifs"); });
       zone.appendChild(aller);
     }
     // Garde les saisies : on relit le formulaire avant de le redessiner.
@@ -629,14 +645,342 @@
     recalculer();
   }
 
+
+  /* ---------- Devis : enregistrement depuis le calculateur ---------- */
+
+  function signature() {
+    if (!$("carnets")) return "";
+    return JSON.stringify([lireFormulaireCalcul(), valeur("devis-titre"), valeur("devis-client"), valeur("devis-statut"), devis.ouvert ? devis.ouvert.id : null]);
+  }
+  function figerInstantane() { instantane = signature(); }
+  function estSale() { return signature() !== instantane; }
+  // Vrai si l'on peut continuer : rien à perdre, ou la personne accepte de continuer sans enregistrer.
+  function confirmerPerte() {
+    if (!estSale()) return true;
+    return typeof window.confirm === "function" ? window.confirm("Vous avez des modifications non enregistrées. Continuer sans enregistrer ?") : true;
+  }
+
+  function rendreEnregistrement() {
+    var zone = $("calc-enreg-zone");
+    vider(zone);
+    zone.appendChild(el("h2", { text: "Enregistrer ce devis" }));
+    var grille = el("div", { class: "grid" });
+    grille.appendChild(champ("devis-titre", "Titre du devis (facultatif)", { pleine: true, texte: true, max: U.MAX_TEXTE_DEVIS, placeholder: "Par exemple : Carnets facturiers" }).wrap);
+    grille.appendChild(champ("devis-client", "Nom du client (facultatif)", { pleine: true, texte: true, max: U.MAX_TEXTE_DEVIS }).wrap);
+    grille.appendChild(champ("devis-statut", "Statut", { pleine: true, select: U.STATUTS_DEVIS.map(function (st) { return [st, U.LIBELLES_STATUT[st]]; }), valeur: "brouillon" }).wrap);
+    zone.appendChild(grille);
+    zone.appendChild(el("div", { class: "hint", id: "devis-info", text: "" }));
+    zone.appendChild(el("div", { class: "err", id: "err-devis", role: "alert" }));
+    var barre = el("div", { class: "actions" });
+    var b = el("button", { type: "button", class: "btn btn-gold", id: "btn-enregistrer-devis", text: "Enregistrer ce devis" });
+    b.addEventListener("click", enregistrerDevis);
+    barre.appendChild(b);
+    zone.appendChild(barre);
+  }
+
+  function majEnregistrement() {
+    var zone = $("calc-enreg-zone");
+    if (!zone) return;
+    montrer("calc-enreg-zone", !!dernierCalcul);
+    var b = $("btn-enregistrer-devis"), info = $("devis-info");
+    if (b) b.textContent = devis.ouvert ? "Enregistrer les modifications" : "Enregistrer ce devis";
+    if (info) info.textContent = devis.ouvert ? "Vous modifiez le devis n° " + devis.ouvert.numero + " : son numéro ne change pas." : "Rien n'est enregistré tant que vous n'appuyez pas sur ce bouton.";
+  }
+
+  function majAvisCalc() {
+    var zone = $("calc-avis-zone");
+    if (!zone) return;
+    vider(zone);
+    if (devis.ouvert) {
+      var nouveau = el("button", { type: "button", class: "btn btn-ghost", text: "Nouveau devis" });
+      nouveau.addEventListener("click", nouveauDevis);
+      zone.appendChild(el("div", { class: "box info" }, [el("div", { text: "Vous modifiez le devis n° " + devis.ouvert.numero + "." }), el("div", { class: "actions" }, [nouveau])]));
+    }
+    avisPapiers.forEach(function (a) {
+      var c = calc.couches[a.index];
+      if (c && c.papier === "") zone.appendChild(boite("warn", "Le papier « " + a.nom + " » n'existe plus : choisissez-en un autre."));
+    });
+  }
+
+  function remplirChampsDevis(titre, client, statut) {
+    var t = $("devis-titre"), c = $("devis-client"), s = $("devis-statut");
+    if (t) t.value = titre || "";
+    if (c) c.value = client || "";
+    if (s) s.value = U.STATUTS_DEVIS.indexOf(statut) !== -1 ? statut : "brouillon";
+    var e = $("err-devis"); if (e) e.textContent = "";
+  }
+
+  function nouveauDevis() {
+    if (occupe || !confirmerPerte()) return;
+    calc = { couches: [], autres: [], valeurs: {} };
+    devis.ouvert = null; avisPapiers = [];
+    remplirChampsDevis("", "", "brouillon");
+    rendreFormulaireCalcul(); recalculer(); figerInstantane();
+    message("", false);
+  }
+
+  async function enregistrerDevis() {
+    if (occupe) return;
+    var err = $("err-devis"); if (err) err.textContent = "";
+    if (!dernierCalcul) { message("Le calcul n'est pas complet : corrigez le devis avant de l'enregistrer.", true); return; }
+    var r = U.construireLigneDevis({ entrees: dernierCalcul.entrees, tarifs: dernierCalcul.tarifs, resultat: dernierCalcul.resultat, titre: valeur("devis-titre"), client: valeur("devis-client"), statut: valeur("devis-statut"), maintenant: new Date().toISOString() });
+    if (!r.ok) { if (err) err.textContent = r.erreur; message(r.erreur, true); return; }
+    occupe = true; message("Enregistrement…", false);
+    var bouton = $("btn-enregistrer-devis"); if (bouton) bouton.disabled = true;
+    try {
+      var ouvert = devis.ouvert;
+      var rep = ouvert
+        ? await supabase.from("imprimerie_devis").update(r.ligne).eq("id", ouvert.id).select(COLONNES_LISTE).single()
+        : await supabase.from("imprimerie_devis").insert(r.ligne).select(COLONNES_LISTE).single();
+      if (rep.error || !rep.data || !rep.data.id) { var m = U.traduireErreurBase(rep.error || {}, "devis"); if (err) err.textContent = m; message(m, true); return; }
+      devis.ouvert = { id: rep.data.id, numero: rep.data.numero };
+      devis.aJour = false;
+      remplirChampsDevis(r.ligne.titre, r.ligne.client_nom, r.ligne.statut);
+      figerInstantane(); majEnregistrement(); majAvisCalc();
+      message("Devis n° " + rep.data.numero + (ouvert ? " mis à jour." : " enregistré."), false);
+    } catch (e) { var m2 = U.traduireErreurBase(e, "devis"); if (err) err.textContent = m2; message(m2, true); } finally { occupe = false; if (bouton) bouton.disabled = false; }
+  }
+
+  /* ---------- Devis : onglet « Mes devis » ---------- */
+
+  function preparerOngletDevis() {
+    var zone = $("devis-liste-zone");
+    vider(zone);
+    zone.appendChild(el("h2", { text: "Mes devis" }));
+    var filtres = el("div", { class: "filtres" });
+    var statuts = champ("devis-filtre", "Statut", { select: [["", "Tous"]].concat(U.STATUTS_DEVIS.map(function (st) { return [st, U.LIBELLES_STATUT[st]]; })), valeur: "" });
+    statuts.entree.addEventListener("change", function () { devis.filtre = U.STATUTS_DEVIS.indexOf(statuts.entree.value) !== -1 ? statuts.entree.value : ""; chargerListeDevis(false); });
+    var rech = champ("devis-recherche", "Rechercher (titre ou client)", { texte: true, max: U.MAX_TEXTE_DEVIS });
+    var lancer = el("button", { type: "button", class: "btn btn-ghost", id: "btn-recherche-devis", text: "Rechercher" });
+    function chercher() { devis.recherche = rech.entree.value; chargerListeDevis(false); }
+    lancer.addEventListener("click", chercher);
+    rech.entree.addEventListener("keydown", function (ev) { if (ev && ev.key === "Enter") chercher(); });
+    filtres.appendChild(statuts.wrap);
+    filtres.appendChild(el("div", { class: "rech" }, [rech.wrap, lancer]));
+    zone.appendChild(filtres);
+    zone.appendChild(el("div", { id: "devis-liste" }));
+    zone.appendChild(el("div", { class: "actions", id: "devis-plus" }));
+    montrer("devis-liste-zone", true); montrer("devis-vue-zone", false);
+  }
+
+  function ouvrirOngletDevis() {
+    if (devis.vue) { montrer("devis-liste-zone", false); montrer("devis-vue-zone", true); return; }
+    montrer("devis-liste-zone", true); montrer("devis-vue-zone", false);
+    if (!devis.aJour) chargerListeDevis(false);
+  }
+
+  // garder = true : on ne touche pas au message affiché (par exemple « Devis n° 13 supprimé. »).
+  async function chargerListeDevis(plus, garder) {
+    var n = ++devis.seq;
+    var debut = plus ? devis.lignes.length : 0;
+    if (!garder) message("Chargement…", false);
+    try {
+      // Liste LÉGÈRE : jamais entrees, tarifs_utilises ni resultat_detail. Une ligne de plus que la page, pour savoir s'il en reste.
+      var q = supabase.from("imprimerie_devis").select(COLONNES_LISTE).order("created_at", { ascending: false }).order("numero", { ascending: false });
+      if (devis.filtre) q = q.eq("statut", devis.filtre);
+      var f = U.filtreRecherche(devis.recherche);
+      if (f) q = q.or(f);
+      var rep = await q.range(debut, debut + U.PAGE_DEVIS);
+      if (n !== devis.seq) return;
+      if (rep.error) { message(U.traduireErreurBase(rep.error, "lecture"), true); return; }
+      var data = Array.isArray(rep.data) ? rep.data : [];
+      devis.plus = data.length > U.PAGE_DEVIS;
+      devis.lignes = (plus ? devis.lignes : []).concat(data.slice(0, U.PAGE_DEVIS));
+      devis.aJour = true;
+      if (!garder) message("", false);
+      rendreListeDevis();
+    } catch (e) { if (n === devis.seq) message(U.traduireErreurBase(e, "lecture"), true); }
+  }
+
+  function ligneDevis(d) {
+    var item = el("div", { class: "item" });
+    var bouton = el("button", { type: "button", class: "devis-ligne" }, [
+      el("div", { class: "i-top" }, [
+        el("span", { class: "i-label", text: "n° " + d.numero + " · " + (d.titre ? d.titre : "Sans titre") }),
+        el("span", { class: "i-amount", text: d.prix_total === null || d.prix_total === undefined ? "Prix non fixé" : U.formatFcfa(d.prix_total) })
+      ]),
+      el("div", { class: "i-detail", text: (d.client_nom ? d.client_nom : "Sans client") + " · " + U.formatDateFr(d.created_at) }),
+      el("div", { class: "i-detail", text: "Résultat : " + (d.resultat === null || d.resultat === undefined ? "—" : U.formatFcfa(d.resultat)) + " · " + U.formatNombre(d.carnets) + " carnet(s)" })
+    ]);
+    bouton.addEventListener("click", function () { ouvrirDevis(d.id); });
+    item.appendChild(bouton);
+    var idSel = "devis-statut-" + d.id;
+    var sel = el("select", { id: idSel });
+    U.STATUTS_DEVIS.forEach(function (st) { sel.appendChild(el("option", { value: st, text: U.LIBELLES_STATUT[st] })); });
+    sel.value = d.statut;
+    sel.addEventListener("change", function () { changerStatut(d, sel); });
+    item.appendChild(el("div", { class: "devis-statut" }, [el("label", { for: idSel, text: "Statut" }), sel]));
+    return item;
+  }
+
+  function rendreListeDevis() {
+    var zone = $("devis-liste");
+    if (!zone) return;
+    vider(zone);
+    if (!devis.lignes.length) {
+      var filtre = devis.filtre || U.filtreRecherche(devis.recherche);
+      zone.appendChild(boite("info", filtre ? "Aucun devis ne correspond à votre recherche." : "Aucun devis pour l'instant. Calculez un devis puis enregistrez-le."));
+    }
+    devis.lignes.forEach(function (d) { zone.appendChild(ligneDevis(d)); });
+    var plus = $("devis-plus");
+    vider(plus);
+    if (devis.plus) {
+      var b = el("button", { type: "button", class: "btn btn-ghost", id: "btn-plus-devis", text: "Afficher plus" });
+      b.addEventListener("click", function () { chargerListeDevis(true); });
+      plus.appendChild(b);
+    }
+  }
+
+  // Changement rapide du statut : la requête ne contient QUE « statut ».
+  async function changerStatut(d, sel) {
+    var nouveau = sel.value;
+    if (nouveau === d.statut) return;
+    if (occupe || U.STATUTS_DEVIS.indexOf(nouveau) === -1) { sel.value = d.statut; return; }
+    occupe = true;
+    try {
+      var rep = await supabase.from("imprimerie_devis").update({ statut: nouveau }).eq("id", d.id).select(COLONNES_LISTE).single();
+      if (rep.error || !rep.data) { sel.value = d.statut; message(U.traduireErreurBase(rep.error || {}, "devis"), true); return; }
+      d.statut = rep.data.statut;
+      if (devis.ouvert && devis.ouvert.id === d.id) { var sale = estSale(); remplirChampsDevis(valeur("devis-titre"), valeur("devis-client"), d.statut); if (!sale) figerInstantane(); }
+      message("Statut du devis n° " + d.numero + " : " + U.LIBELLES_STATUT[d.statut] + ".", false);
+    } catch (e) { sel.value = d.statut; message(U.traduireErreurBase(e, "devis"), true); } finally { occupe = false; }
+  }
+
+  /* ---------- Devis : un devis ouvert, tel qu'enregistré ---------- */
+
+  async function ouvrirDevis(id) {
+    if (occupe) return;
+    occupe = true; message("Chargement…", false);
+    try {
+      var rep = await supabase.from("imprimerie_devis").select(COLONNES_DEVIS).eq("id", id).single();
+      if (rep.error || !rep.data) { message(U.traduireErreurBase(rep.error || {}, rep.error && rep.error.code === "PGRST116" ? "devis" : "lecture"), true); return; }
+      devis.vue = rep.data;
+      message("", false);
+      rendreVue();
+    } catch (e) { message(U.traduireErreurBase(e, "lecture"), true); } finally { occupe = false; }
+  }
+
+  function retourListe(garder) {
+    devis.vue = null;
+    montrer("devis-vue-zone", false); montrer("devis-liste-zone", true);
+    if (!devis.aJour) chargerListeDevis(false, garder === true); else rendreListeDevis();
+  }
+
+  function rendreVue() {
+    var d = devis.vue, zone = $("devis-vue-zone");
+    vider(zone);
+    montrer("devis-liste-zone", false); montrer("devis-vue-zone", true);
+    var retour = el("button", { type: "button", class: "btn btn-ghost", id: "btn-retour-devis", text: "← Retour à mes devis" });
+    retour.addEventListener("click", function () { retourListe(false); });
+    zone.appendChild(retour);
+    zone.appendChild(el("h2", { text: "Devis n° " + d.numero + (d.titre ? " · " + d.titre : "") }));
+    var st = U.lireEntreesStockees(d.entrees);
+    zone.appendChild(el("div", { class: "hint", text: "Client : " + (d.client_nom ? d.client_nom : "non indiqué") + " · Statut : " + (U.LIBELLES_STATUT[d.statut] || "") }));
+    zone.appendChild(el("div", { class: "hint", id: "devis-calcule-le", text: "Calculé le " + U.formatDateFr(st.calcule_le || d.created_at) + " avec les tarifs de ce jour-là." }));
+    if (st.papiers.length) zone.appendChild(el("div", { class: "hint", text: "Papiers : " + st.papiers.join(", ") + "." }));
+    var res = d.resultat_detail;
+    var zres = el("div", { id: "devis-vue-resultat", "aria-live": "polite" });
+    if (U.resultatLisible(res)) afficherResultat(res, zres);
+    else {
+      zres.appendChild(boite("warn", "Le détail de ce devis n'a pas pu être relu. Voici ses chiffres principaux."));
+      zres.appendChild(el("div", { class: "hint", text: "Coût de revient : " + U.formatFcfa(d.cout) + " · Prix de vente : " + U.formatFcfa(d.prix_total) + " · Résultat : " + U.formatFcfa(d.resultat) }));
+    }
+    zone.appendChild(zres);
+    var barre = el("div", { class: "actions" });
+    [["Recalculer avec mes tarifs actuels", "btn btn-ghost", recalculerVue], ["Modifier", "btn btn-gold", modifierDevis], ["Dupliquer", "btn btn-ghost", dupliquerDevis], ["Supprimer", "btn btn-danger", supprimerDevis]].forEach(function (b) {
+      var n = el("button", { type: "button", class: b[1], text: b[0] });
+      n.addEventListener("click", b[2]);
+      barre.appendChild(n);
+    });
+    zone.appendChild(barre);
+    zone.appendChild(el("div", { id: "devis-comparaison", "aria-live": "polite" }));
+  }
+
+  // Recalcul À PART avec les tarifs d'aujourd'hui : on montre la différence, rien n'est écrasé ni envoyé.
+  function recalculerVue() {
+    var d = devis.vue, zone = $("devis-comparaison");
+    if (!d || !zone) return;
+    vider(zone);
+    zone.appendChild(el("h3", { text: "Avec vos tarifs actuels" }));
+    var st = U.lireEntreesStockees(d.entrees);
+    var res;
+    try { res = Calc.calculerDevis(U.entreesPourRecalcul(st.moteur, donnees.reglages), U.assemblerTarifs(donnees)); } catch (e) { res = null; }
+    if (!res) { zone.appendChild(boite("error", "Le calcul n'a pas pu être effectué.")); return; }
+    if (!res.ok) {
+      zone.appendChild(boite("error", "Le recalcul n'est pas possible avec vos tarifs actuels. Vérifiez « Mes tarifs » (papiers, étapes) puis réessayez."));
+      res.erreurs.forEach(function (e) { zone.appendChild(boite("error", U.traduireErreurMoteur(e).message)); });
+      return;
+    }
+    U.comparerResultats(d.resultat_detail, res).forEach(function (c) {
+      var fmt = c.cle === "marge_ca_pct" ? U.formatPourcent : U.formatFcfa;
+      var ecart = c.cle === "marge_ca_pct" ? U.formatEcartPoints(c.ecart) : U.formatEcartFcfa(c.ecart);
+      zone.appendChild(el("div", { class: "item" }, [
+        el("div", { class: "i-top" }, [el("span", { class: "i-label", text: c.libelle }), el("span", { class: "i-amount", text: ecart })]),
+        el("div", { class: "i-detail", text: "Enregistré : " + (c.avant === null ? "—" : fmt(c.avant)) + " · Maintenant : " + (c.apres === null ? "—" : fmt(c.apres)) })
+      ]));
+    });
+    zone.appendChild(boite("info", "Rien n'est modifié : le devis reste tel qu'il a été enregistré."));
+  }
+
+  // Charge le devis dans le calculateur. Un papier supprimé ou désactivé depuis reste « à choisir » (message clair, jamais de plantage).
+  function modifierDevis() {
+    var d = devis.vue;
+    if (!d || occupe || !confirmerPerte()) return;
+    var f = U.entreesVersFormulaire(U.lireEntreesStockees(d.entrees).moteur, papiersActifs().map(function (p) { return p.nom; }));
+    calc = { couches: f.couches, autres: f.autres, valeurs: f.valeurs };
+    avisPapiers = f.papiersManquants;
+    devis.ouvert = { id: d.id, numero: d.numero };
+    remplirChampsDevis(d.titre, d.client_nom, d.statut);
+    rendreFormulaireCalcul(); recalculer(); figerInstantane();
+    message("", false);
+    choisirOnglet("calc");
+  }
+
+  async function dupliquerDevis() {
+    var d = devis.vue;
+    if (!d || occupe) return;
+    var r = U.ligneDuplication(d);
+    if (!r.ok) { message(r.erreur, true); return; }
+    occupe = true; message("Duplication…", false);
+    try {
+      var rep = await supabase.from("imprimerie_devis").insert(r.ligne).select(COLONNES_LISTE).single();
+      if (rep.error || !rep.data) { message(U.traduireErreurBase(rep.error || {}, "devis"), true); return; }
+      devis.aJour = false;
+      message("Devis n° " + rep.data.numero + " créé : copie du devis n° " + d.numero + ".", false);
+      retourListe(true);
+    } catch (e) { message(U.traduireErreurBase(e, "devis"), true); } finally { occupe = false; }
+  }
+
+  async function supprimerDevis() {
+    var d = devis.vue;
+    if (!d || occupe) return;
+    if (typeof window.confirm !== "function" || !window.confirm("Supprimer définitivement le devis n° " + d.numero + " ? Cette action est irréversible.")) return;
+    occupe = true;
+    try {
+      var rep = await supabase.from("imprimerie_devis").delete().eq("id", d.id);
+      if (rep.error) { message(U.traduireErreurBase(rep.error, "suppression"), true); return; }
+      if (devis.ouvert && devis.ouvert.id === d.id) { devis.ouvert = null; majEnregistrement(); majAvisCalc(); }
+      devis.aJour = false;
+      message("Devis n° " + d.numero + " supprimé.", false);
+      retourListe(true);
+    } catch (e) { message(U.traduireErreurBase(e, "suppression"), true); } finally { occupe = false; }
+  }
+
   /* ---------- Onglets ---------- */
 
   function choisirOnglet(nom) {
-    var tarifs = nom === "tarifs";
-    $("onglet-tarifs").setAttribute("aria-selected", tarifs ? "true" : "false");
-    $("onglet-calc").setAttribute("aria-selected", tarifs ? "false" : "true");
-    montrer("panneau-tarifs", tarifs);
-    montrer("panneau-calc", !tarifs);
+    ongletCourant = nom;
+    ["tarifs", "calc", "devis"].forEach(function (n) {
+      $("onglet-" + n).setAttribute("aria-selected", n === nom ? "true" : "false");
+      montrer("panneau-" + n, n === nom);
+    });
+  }
+  // Changement d'onglet demandé par la personne : on prévient si le devis en cours n'est pas enregistré.
+  function allerOnglet(nom) {
+    if (nom === ongletCourant) return;
+    if (ongletCourant === "calc" && !confirmerPerte()) return;
+    choisirOnglet(nom);
+    if (nom === "devis") ouvrirOngletDevis();
   }
 
   /* ---------- Démarrage ---------- */
@@ -645,7 +989,9 @@
     montrer("bloc-acces", false);
     montrer("app", true);
     if (!chargees) { var ok = await charger(); if (!ok) return; }
-    rendrePapiers(); rendreEtapes(); rendreReglages(); majCalculateur();
+    rendrePapiers(); rendreEtapes(); rendreReglages();
+    preparerOngletDevis(); rendreEnregistrement(); majCalculateur();
+    figerInstantane();
     choisirOnglet("tarifs");
   }
 
@@ -666,11 +1012,19 @@
       if (window.supabase && typeof window.supabase.createClient === "function" && cfg) supabase = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
     } catch (e) { supabase = null; }
     $("btn-connexion").addEventListener("click", ouvrirConnexion);
-    $("onglet-tarifs").addEventListener("click", function () { choisirOnglet("tarifs"); });
-    $("onglet-calc").addEventListener("click", function () { choisirOnglet("calc"); });
+    $("onglet-tarifs").addEventListener("click", function () { allerOnglet("tarifs"); });
+    $("onglet-calc").addEventListener("click", function () { allerOnglet("calc"); });
+    $("onglet-devis").addEventListener("click", function () { allerOnglet("devis"); });
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("beforeunload", function (ev) { if (estSale() && ev) { ev.preventDefault(); ev.returnValue = ""; } });
+    }
     if (supabase && supabase.auth && typeof supabase.auth.onAuthStateChange === "function") {
       supabase.auth.onAuthStateChange(function (evenement) {
-        if (evenement === "SIGNED_OUT") { chargees = false; donnees = { papiers: [], tarifs: [], reglages: null }; demarrer(); }
+        if (evenement === "SIGNED_OUT") {
+          chargees = false; donnees = { papiers: [], tarifs: [], reglages: null };
+          calc = { couches: [], autres: [], valeurs: {} }; devis = etatDevisVide(); dernierCalcul = null; avisPapiers = []; instantane = ""; ongletCourant = "tarifs";
+          demarrer();
+        }
       });
     }
     demarrer();
