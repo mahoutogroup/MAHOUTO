@@ -12,7 +12,7 @@ const V = JSON.parse(read("vercel.json"));
 
 // Pages qui demandent une connexion (compte, messagerie, achats, outils internes) : noindex en double.
 const LOGIN = ["profil", "discussions", "chat", "dm-chat", "messages-prives", "mes-achats", "certificates", "serigraphie-commande", "serigraphie-confirmation",
-  "serigraphie-vendeur", "share", "get-video-url", "cast-prototype"].map((n) => n + ".html");
+  "serigraphie-vendeur", "share", "get-video-url", "cast-prototype", "imprimerie"].map((n) => n + ".html");
 const ADMIN = fs.readdirSync(path.join(root, "admin")).filter((f) => f.endsWith(".html")).map((f) => "admin/" + f);
 // Pages publiques à garder indexées : jamais de noindex, jamais de canonical statique.
 const PUBLIC = ["index.html", "accueil-majeste.html", "academie-majestepresse.html", "regles-pages-publiques.html", "mentions-legales.html", "conditions-vente.html", "conditions-vendeurs.html"];

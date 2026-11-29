@@ -36,3 +36,10 @@ test("ne change pas : barre du bas « Messages » vers discussions.html, compteu
   const brand = read("brand.js"); assert.ok(!/Messages|Discussions|palabres|Entre nous/.test(brand), "aucune règle de marque sur ces libellés : MAJESTÉ PRESSE reprend les mêmes textes");
   assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v(149|1[5-9]\d)";/);
 });
+
+test("carte « Gestion de l'imprimerie » : lien vers imprimerie.html, même structure que les autres cartes (h2 + p), après le métré", () => {
+  const c = card("imprimerie.html");
+  assert.strictEqual(h2(c), "Gestion de l'imprimerie"); assert.strictEqual(p(c), "Tarifs et devis pour imprimeurs.");
+  assert.ok(/<svg class="ico mc-arrow" aria-hidden="true"><use href="#ic-arrow"\/><\/svg>\s*<svg class="ico mc-ico" aria-hidden="true"><use href="#ic-printer"\/><\/svg>/.test(c));
+  assert.ok(HTML.indexOf('href="metre.html"') < HTML.indexOf('href="imprimerie.html"'));
+});

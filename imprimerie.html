@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Gestion de l'imprimerie — MAHOUTO+</title>
+<meta name="description" content="Réglez vos tarifs d'imprimerie et calculez le coût, le prix de vente et la marge d'un devis de carnets.">
+<meta name="theme-color" content="#0A0A0A">
+<link rel="manifest" href="manifest.json">
+<script src="brand.js"></script>
+<link rel="icon" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="theme.css">
+<script src="theme-toggle.js"></script>
+<style>
+  header { padding: 20px; background: var(--bg-elevated); border-bottom: 1px solid var(--border); }
+  header h1 { font-size: 20px; color: var(--gold); line-height: 1.3; }
+  header p { font-size: 12.5px; color: var(--text-muted); margin-top: 6px; line-height: 1.5; }
+  .top-bar { display: flex; align-items: center; padding: 14px 20px 0; }
+  .back-link { font-size: 12.5px; font-weight: 700; color: var(--gold); display: inline-block; padding: 8px 0; }
+  .notice { margin: 14px 20px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-card); font-size: 12.5px; color: var(--text-muted); line-height: 1.6; }
+  .panel { background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin: 14px 20px 0; }
+  .panel h2 { color: var(--gold); font-size: 15px; margin-bottom: 10px; line-height: 1.3; }
+  .panel h3 { color: var(--white); font-size: 13.5px; margin: 14px 0 8px; line-height: 1.3; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .grid .full { grid-column: 1 / -1; }
+  .field label { font-size: 12px; color: var(--text-muted); display: block; margin-bottom: 4px; }
+  .field input[type="text"], .field select {
+    width: 100%; min-height: 44px; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--white); font-size: 14px; font-family: inherit; min-width: 0;
+  }
+  .field .check { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); min-height: 44px; margin-bottom: 0; }
+  .field .check input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: #D4AF37; }
+  .hint { font-size: 12px; color: var(--text-dim); line-height: 1.5; margin-top: 4px; }
+  .invalid { border-color: #EF4444 !important; }
+  .err { font-size: 12px; color: #F87171; margin-top: 4px; }
+  .err:empty { display: none; }
+  input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--gold-bright); outline-offset: 2px; }
+  .tabs { display: flex; gap: 8px; margin: 14px 20px 0; }
+  .tab { flex: 1; min-height: 46px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted); font-size: 14px; font-weight: bold; font-family: inherit; cursor: pointer; }
+  .tab[aria-selected="true"] { background: var(--gold-bright); color: #0A0A0A; border-color: var(--gold-bright); }
+  .btn { font-size: 14px; font-weight: bold; border: none; border-radius: 10px; padding: 12px 18px; min-height: 44px; cursor: pointer; font-family: inherit; }
+  .btn-gold { background: var(--gold-bright); color: #0A0A0A; }
+  .btn-ghost { background: var(--bg); color: var(--text-muted); border: 1px solid var(--border); }
+  .btn-danger { background: rgba(239,68,68,.15); color: #F87171; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .box { margin-top: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px; line-height: 1.6; }
+  .box.warn { background: rgba(245,158,11,.1); border: 1px solid rgba(245,158,11,.45); color: var(--text-muted); }
+  .box.error { background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.5); color: #F87171; }
+  .box.info { background: rgba(212,175,55,.08); border: 1px solid rgba(212,175,55,.35); color: var(--text-muted); }
+  .status { font-size: 13px; min-height: 18px; margin: 12px 20px 0; line-height: 1.5; color: var(--accent-green); }
+  .status.error { color: #F87171; }
+  details.etape { border: 1px solid var(--border); border-radius: 12px; margin-top: 10px; background: var(--bg); }
+  details.etape summary { cursor: pointer; padding: 12px 14px; min-height: 44px; font-weight: bold; font-size: 14px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+  details.etape .corps { padding: 0 14px 14px; }
+  .etat { font-size: 11.5px; font-weight: bold; padding: 2px 9px; border-radius: 999px; background: var(--bg-card); color: var(--text-muted); white-space: nowrap; }
+  .etat.ok { color: var(--accent-green); }
+  .item { border-bottom: 1px solid var(--border); padding: 10px 0; }
+  .item .i-top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .item .i-label { font-size: 13.5px; overflow-wrap: anywhere; }
+  .item .i-amount { font-size: 13.5px; font-weight: bold; white-space: nowrap; }
+  .item .i-detail { font-size: 12px; color: var(--text-dim); margin-top: 3px; line-height: 1.4; }
+  .item.inactive .i-label { opacity: .6; }
+  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+  .kpi { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .kpi .k-label { font-size: 12px; color: var(--text-dim); }
+  .kpi .k-value { font-size: 18px; font-weight: bold; color: var(--white); margin-top: 4px; overflow-wrap: anywhere; }
+  .kpi .k-sub { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+  .rang { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 8px; align-items: end; margin-bottom: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+  .rang-charge { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; }
+  .rang .rm { min-height: 44px; min-width: 44px; border: none; border-radius: 8px; background: rgba(239,68,68,.15); color: #F87171; font-weight: bold; cursor: pointer; font-family: inherit; }
+  .palier { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-bottom: 8px; }
+  .palier .rm { min-height: 44px; min-width: 44px; border: none; border-radius: 8px; background: rgba(239,68,68,.15); color: #F87171; font-weight: bold; cursor: pointer; font-family: inherit; }
+  .hidden { display: none !important; }
+  .foot-note { margin: 16px 20px 0; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
+  .spacer-bottom { height: 40px; }
+</style>
+</head>
+<body>
+
+<button id="theme-toggle-btn" class="theme-toggle-fab">🌙</button>
+
+<div class="page-content">
+
+  <div class="top-bar"><a class="back-link" href="index.html">← Retour</a></div>
+
+  <header>
+    <h1>🖨️ GESTION DE L'IMPRIMERIE</h1>
+    <p>Réglez vos tarifs une fois, puis calculez le coût, le prix de vente et la marge d'un devis de carnets.</p>
+  </header>
+
+  <section class="panel hidden" id="bloc-acces" aria-live="polite">
+    <h2>Accès réservé aux membres</h2>
+    <p id="acces-message">Chargement…</p>
+    <div class="actions"><button type="button" class="btn btn-gold hidden" id="btn-connexion">Se connecter</button></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <div class="notice" id="avis-prive">Vos tarifs sont privés : personne d'autre, pas même l'équipe MAHOUTO+, ne peut les voir.</div>
+
+    <div class="tabs" role="tablist" aria-label="Sections de la gestion de l'imprimerie">
+      <button type="button" class="tab" role="tab" id="onglet-tarifs" aria-controls="panneau-tarifs" aria-selected="true">Mes tarifs</button>
+      <button type="button" class="tab" role="tab" id="onglet-calc" aria-controls="panneau-calc" aria-selected="false">Calculateur</button>
+    </div>
+
+    <div class="status" id="msg-global" role="status" aria-live="polite"></div>
+
+    <div id="panneau-tarifs" role="tabpanel" aria-labelledby="onglet-tarifs">
+      <section class="panel" id="zone-papiers"></section>
+      <section class="panel" id="zone-etapes"></section>
+      <section class="panel" id="zone-reglages"></section>
+    </div>
+
+    <div id="panneau-calc" role="tabpanel" aria-labelledby="onglet-calc" class="hidden">
+      <section class="panel" id="calc-vide-zone"></section>
+      <section class="panel" id="calc-form-zone"></section>
+      <section class="panel" id="calc-resultat-zone" aria-live="polite"></section>
+    </div>
+  </div>
+
+  <div class="spacer-bottom"></div>
+</div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js" integrity="sha384-7i/4BYWz4Mn+lJfg2HWfEPfZQ7tmFKF3CTSKlXBpxWjNlLjcg+T6smpHG4gLmU1u" crossorigin="anonymous"></script>
+<script src="login-sheet.js"></script>
+<script src="imprimerie-calc.js"></script>
+<script src="imprimerie-utils.js"></script>
+<script src="imprimerie-page.js"></script>
+</body>
+</html>

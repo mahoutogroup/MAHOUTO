@@ -168,10 +168,10 @@ test("chaque bloc est relançable : create if not exists, create or replace, dro
   assert.ok(!/\bdrop (table|function|column)\b/i.test(sql), "le SQL ne supprime rien d'existant"); assert.ok(!/\balter table (?!public\.imprimerie_)/i.test(sql), "aucune autre table modifiée");
   assert.ok(!/public\.(profiles|purchases|messages|rooms|profils_publics|institut_|serigraphie_)/.test(sql), "aucune table existante n'est touchée");
 });
-test("le SQL n'est référencé par aucun autre fichier : aucune page, aucun script, rien dans api/, sw.js, vercel.json ; package.json sans nouvelle dépendance", () => {
-  const sw = read("sw.js"); assert.ok(!/imprimerie/.test(sw), "pas dans le précache");
-  assert.ok(!/imprimerie/.test(read("vercel.json"))); fs.readdirSync(path.join(root, "api")).forEach((f) => assert.ok(!/imprimerie/.test(f)));
+test("le SQL est référencé par la page seulement : aucun nom de table dans une autre page, rien dans api/ ; package.json sans nouvelle dépendance", () => {
+  fs.readdirSync(path.join(root, "api")).forEach((f) => assert.ok(!/imprimerie/.test(f)));
   fs.readdirSync(root).filter((f) => /\.(html)$/.test(f)).forEach((f) => assert.ok(!/imprimerie_(reglages|papiers|tarifs|devis)/.test(read(f)), f + " ne référence pas les tables"));
+  assert.ok(!/imprimerie_(reglages|papiers|tarifs|devis)/.test(read("sw.js")), "le précache ne cite aucune table");
   assert.deepStrictEqual(Object.keys(JSON.parse(read("package.json")).dependencies).sort(), ["@supabase/supabase-js", "cloudinary", "fedapay", "web-push"]);
   fs.readdirSync(root).filter((f) => f.endsWith(".sql") && !f.startsWith("imprimerie")).forEach((f) => assert.ok(!/imprimerie_/.test(read(f)), f + " ne référence pas le module"));
 });
