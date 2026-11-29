@@ -41,6 +41,21 @@
   var MAX_CM = 500;                     // 5000 mm
   var MAX_EXEMPLAIRES = 10;             // même plafond que le moteur
   var PREMIERE_FEUILLE = { largeur: 650, hauteur: 1000 };   // format de feuille proposé à la création d'un papier (modifiable)
+  // Devis enregistrés (mêmes plafonds que la table imprimerie_devis)
+  var VERSION_CALCUL = "1";             // le moteur n'a pas de numéro de version : cette constante marque le format des devis enregistrés
+  var STATUTS_DEVIS = ["brouillon", "envoye", "accepte", "refuse"];
+  var LIBELLES_STATUT = { brouillon: "Brouillon", envoye: "Envoyé", accepte: "Accepté", refuse: "Refusé" };
+  var MAX_TEXTE_DEVIS = 120;
+  var LIMITE_DEVIS = 2000;
+  var PAGE_DEVIS = 50;
+  var MAX_JSON_OCTETS = 65536;
+  var MARGE_JSON_OCTETS = 1024;         // marge de sécurité sous le plafond de la base
+  var LIMITE_JSON_UTILE = MAX_JSON_OCTETS - MARGE_JSON_OCTETS;
+  var MAX_COUT_DEVIS = 10000000000;
+  var OCTETS_COURANT = 3;               // octets UTF-8 d'un caractère courant hors latin
+  var OCTETS_RARE = 4;                  // octets UTF-8 d'un caractère hors plan de base
+  var DIX = 10;                         // en dessous de 10, une date s'écrit avec un zéro devant
+  var CENTIEME = 100;                   // arrondi des écarts de pourcentage au centième
 
   function isInt(v) { return typeof v === "number" && isFinite(v) && Math.floor(v) === v && Math.abs(v) <= Number.MAX_SAFE_INTEGER; }
   function isObj(v) { return v !== null && typeof v === "object" && !Array.isArray(v); }
@@ -425,6 +440,217 @@
     return { ok: Object.keys(erreurs).length === 0, entrees: e, erreurs: erreurs };
   }
 
+
+  /* =========================================================
+     Devis enregistrés : construction de la ligne, taille des JSON, texte nettoyé, recherche, comparaison
+     ========================================================= */
+
+  // Nombre d'octets UTF-8 d'une chaîne.
+  function octetsUtf8(s) {
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) { n += OCTETS_RARE; i++; }
+      else n += OCTETS_COURANT;
+    }
+    return n;
+  }
+
+  // Écriture JSON telle que la base la rend (jsonb::text) : un espace après « : » et après « , ». La base compte CES octets-là (plafond 65 536).
+  function texteJsonb(v) {
+    if (v === null || v === undefined) return "null";
+    if (Array.isArray(v)) return "[" + v.map(texteJsonb).join(", ") + "]";
+    if (typeof v === "object") {
+      return "{" + Object.keys(v).filter(function (k) { return v[k] !== undefined && typeof v[k] !== "function"; }).map(function (k) { return JSON.stringify(k) + ": " + texteJsonb(v[k]); }).join(", ") + "}";
+    }
+    return JSON.stringify(v);
+  }
+  function tailleJsonbOctets(v) { return octetsUtf8(texteJsonb(v)); }
+
+  /** Texte libre pour la base : caractères de contrôle retirés, espaces réduits, coupé à 120 caractères (pas au milieu d'un caractère). */
+  function nettoyerTexte(texte, max) {
+    var s = typeof texte === "string" ? texte : (texte === null || texte === undefined ? "" : String(texte));
+    s = s.replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim();
+    var limite = max === undefined ? MAX_TEXTE_DEVIS : max;
+    var signes = Array.from(s);
+    if (signes.length > limite) s = signes.slice(0, limite).join("").replace(/\s+$/, "");
+    return s;
+  }
+
+  function entierOuNull(v) { return isInt(v) ? v : null; }
+
+  /**
+   * Vérifie la forme d'un résultat du moteur (ou d'un résultat relu en base) avant de l'afficher.
+   */
+  function resultatLisible(res) {
+    return isObj(res) && res.ok === true && isObj(res.totaux) && Array.isArray(res.lignes) && isObj(res.details) &&
+      isObj(res.details.quantites) && isObj(res.details.feuilles) && isObj(res.details.poses) && isInt(res.totaux.cout);
+  }
+
+  /** Noms de papiers (sans doublon, sans vide) utilisés par les exemplaires des entrées du moteur. */
+  function nomsPapiersDesEntrees(moteur) {
+    var out = [];
+    (isObj(moteur) && Array.isArray(moteur.couches) ? moteur.couches : []).forEach(function (c) {
+      if (isObj(c) && typeof c.papier === "string" && c.papier && out.indexOf(c.papier) === -1) out.push(c.papier);
+    });
+    return out;
+  }
+
+  /**
+   * construireLigneDevis({ entrees, tarifs, resultat, titre, client, statut, maintenant }) : construit la ligne à envoyer à imprimerie_devis.
+   *   entrees  = les entrées EXACTES passées au moteur ; tarifs = le jeu de tarifs assemblé passé au moteur ; resultat = le résultat complet du moteur.
+   * Retourne { ok, ligne, erreur }. La ligne ne contient JAMAIS numero, user_id, id, created_at ni updated_at (la base s'en charge).
+   * Les trois JSON sont refusés au-delà de la limite de la base (mesurée comme la base la mesure, avec une marge).
+   */
+  function construireLigneDevis(p) {
+    var d = isObj(p) ? p : {};
+    if (!resultatLisible(d.resultat) || !isObj(d.entrees) || !isObj(d.tarifs)) return { ok: false, ligne: null, erreur: "Ce devis ne peut pas être enregistré : le calcul n'est pas complet." };
+    var statut = d.statut === undefined || d.statut === null || d.statut === "" ? "brouillon" : d.statut;
+    if (STATUTS_DEVIS.indexOf(statut) === -1) return { ok: false, ligne: null, erreur: "Choisissez un statut de la liste." };
+    var t = d.resultat.totaux;
+    var carnets = d.entrees.carnets;
+    var cout = t.cout;
+    var prix = t.prix_total === null || t.prix_total === undefined ? null : t.prix_total;
+    var resultatBrut = t.resultat_brut === null || t.resultat_brut === undefined ? null : t.resultat_brut;
+    if (!isInt(carnets) || carnets < 1 || carnets > MAX_CARNETS || cout < 0 || cout > MAX_COUT_DEVIS ||
+        (prix !== null && (!isInt(prix) || prix < 0 || prix > MAX_COUT_DEVIS)) ||
+        (resultatBrut !== null && (!isInt(resultatBrut) || Math.abs(resultatBrut) > MAX_COUT_DEVIS))) {
+      return { ok: false, ligne: null, erreur: "Les montants ou le nombre de carnets de ce devis dépassent les limites autorisées." };
+    }
+    var maintenant = typeof d.maintenant === "string" && d.maintenant ? d.maintenant : null;
+    var entreesStockees = { moteur: copie(d.entrees), papiers: nomsPapiersDesEntrees(d.entrees) };
+    if (maintenant) entreesStockees.calcule_le = maintenant;
+    var ligne = {
+      titre: nettoyerTexte(d.titre), client_nom: nettoyerTexte(d.client), statut: statut,
+      carnets: carnets, cout: cout, prix_total: entierOuNull(prix), resultat: entierOuNull(resultatBrut), version_calcul: VERSION_CALCUL,
+      entrees: entreesStockees, tarifs_utilises: copie(d.tarifs), resultat_detail: copie(d.resultat)
+    };
+    var verifications = [["entrees", "vos saisies"], ["tarifs_utilises", "la copie de vos tarifs"], ["resultat_detail", "le détail du calcul"]];
+    for (var i = 0; i < verifications.length; i++) {
+      if (tailleJsonbOctets(ligne[verifications[i][0]]) > LIMITE_JSON_UTILE) {
+        return { ok: false, ligne: null, erreur: "Ce devis est trop volumineux pour être enregistré (" + verifications[i][1] + "). Réduisez le nombre d'exemplaires, de charges ou de paliers." };
+      }
+    }
+    return { ok: true, ligne: ligne, erreur: null };
+  }
+
+  /** Ligne de duplication à partir d'un devis complet relu en base : « Copie de … » (120 caractères au plus), statut Brouillon, sans numéro. */
+  function ligneDuplication(devis) {
+    var d = isObj(devis) ? devis : {};
+    var titre = nettoyerTexte("Copie de " + (typeof d.titre === "string" && d.titre ? d.titre : "devis"));
+    var ligne = {
+      titre: titre, client_nom: nettoyerTexte(d.client_nom), statut: "brouillon",
+      carnets: d.carnets, cout: d.cout, prix_total: entierOuNull(d.prix_total), resultat: entierOuNull(d.resultat),
+      version_calcul: typeof d.version_calcul === "string" && d.version_calcul ? d.version_calcul : VERSION_CALCUL,
+      entrees: isObj(d.entrees) ? copie(d.entrees) : {}, tarifs_utilises: isObj(d.tarifs_utilises) ? copie(d.tarifs_utilises) : {}, resultat_detail: isObj(d.resultat_detail) ? copie(d.resultat_detail) : {}
+    };
+    if (!isInt(ligne.carnets) || !isInt(ligne.cout)) return { ok: false, ligne: null, erreur: "Ce devis ne peut pas être dupliqué : il est incomplet." };
+    return { ok: true, ligne: ligne, erreur: null };
+  }
+
+  /** Lit la colonne « entrees » d'un devis : { moteur, papiers, calcule_le }. Tolère une ancienne forme sans enveloppe. */
+  function lireEntreesStockees(entrees) {
+    if (!isObj(entrees)) return { moteur: {}, papiers: [], calcule_le: null };
+    var moteur = isObj(entrees.moteur) ? entrees.moteur : entrees;
+    return { moteur: moteur, papiers: Array.isArray(entrees.papiers) ? entrees.papiers.filter(function (n) { return typeof n === "string"; }) : nomsPapiersDesEntrees(moteur), calcule_le: typeof entrees.calcule_le === "string" ? entrees.calcule_le : null };
+  }
+
+  /**
+   * entreesVersFormulaire(moteur, nomsPapiersDisponibles) : remet les entrées enregistrées dans les champs du calculateur.
+   * Un papier supprimé ou désactivé depuis n'est PAS sélectionné : le champ reste à choisir et il est listé dans « papiersManquants ». Ne plante jamais.
+   * Retourne { valeurs, couches, autres, papiersManquants: [{ nom, index }] }.
+   */
+  function entreesVersFormulaire(moteur, nomsDisponibles) {
+    var e = isObj(moteur) ? moteur : {};
+    var dispo = Array.isArray(nomsDisponibles) ? nomsDisponibles : [];
+    var t = function (v) { return isInt(v) ? String(v) : ""; };
+    var liste = Array.isArray(e.couches) ? e.couches.filter(isObj) : [];
+    var manquants = [];
+    var couches = liste.map(function (c, i) {
+      var nom = typeof c.nom === "string" ? c.nom : "";
+      var papier = typeof c.papier === "string" ? c.papier : "";
+      if (papier && dispo.indexOf(papier) === -1) { manquants.push({ nom: papier, index: i }); papier = ""; }
+      return { nom: nom, papier: papier, modifie: nom.trim() !== "" && nom.trim() !== nomExemplaireParDefaut(i, liste.length) };
+    });
+    if (!couches.length) couches = [{ nom: "", papier: "", modifie: false }];
+    var cv = isObj(e.couverture) ? e.couverture : {};
+    var autres = (Array.isArray(e.autres_charges) ? e.autres_charges : []).filter(isObj).map(function (c) { return { libelle: typeof c.libelle === "string" ? c.libelle : "", montant: t(c.montant) }; });
+    return {
+      valeurs: {
+        carnets: t(e.carnets), jeux: t(e.jeux_par_carnet), poses: t(e.poses_manuel), surplus: t(e.surplus),
+        couverturePoses: t(cv.poses), couvertureActif: cv.active === true, coupe: e.coupe === true, numerotation: e.numerotation !== false,
+        saisie: e.saisie === true, modeles: t(e.nombre_de_modeles), zemidjan: t(e.zemidjan), finitionManuel: t(e.finition_manuel),
+        coupeManuel: t(e.coupe_manuel), plaques: t(e.plaques), couleurs: t(e.couleurs), prixVente: t(e.prix_vente_unitaire)
+      },
+      couches: couches, autres: autres, papiersManquants: manquants
+    };
+  }
+
+  /** Entrées pour « Recalculer avec mes tarifs actuels » : les entrées enregistrées, avec le prix suggéré des réglages d'aujourd'hui. */
+  function entreesPourRecalcul(moteur, reglages) {
+    var e = isObj(moteur) ? copie(moteur) : {};
+    delete e.prix;
+    var px = prixDepuisReglages(reglages);
+    if (px) e.prix = px;
+    return e;
+  }
+
+  /** Différence entre deux résultats du moteur : [{ cle, libelle, avant, apres, ecart }] (ecart null si l'un des deux manque). */
+  function comparerResultats(avant, apres) {
+    var a = isObj(avant) && isObj(avant.totaux) ? avant.totaux : {};
+    var b = isObj(apres) && isObj(apres.totaux) ? apres.totaux : {};
+    var champs = [["cout", "Coût de revient"], ["prix_total", "Prix de vente"], ["resultat_brut", "Résultat (bénéfice)"], ["marge_ca_pct", "Marge sur le prix de vente"]];
+    return champs.map(function (c) {
+      var x = typeof a[c[0]] === "number" ? a[c[0]] : null, y = typeof b[c[0]] === "number" ? b[c[0]] : null;
+      var ecart = x === null || y === null ? null : (c[0] === "marge_ca_pct" ? Math.round((y - x) * CENTIEME) / CENTIEME : y - x);
+      return { cle: c[0], libelle: c[1], avant: x, apres: y, ecart: ecart };
+    });
+  }
+
+  /* ---------- Recherche dans les devis ---------- */
+
+  /** Échappe % _ \ pour un « ilike » : ce que la personne tape est cherché tel quel. */
+  function echapperRecherche(texte) {
+    return String(texte === null || texte === undefined ? "" : texte).replace(/[\\%_]/g, function (c) { return "\\" + c; });
+  }
+
+  /**
+   * Filtre « or » de la base pour chercher dans le titre et le nom du client, ou null si rien n'est tapé.
+   * Le motif est échappé pour ilike, puis mis entre guillemets (les virgules et parenthèses tapées ne cassent pas le filtre).
+   */
+  function filtreRecherche(texte) {
+    var s = nettoyerTexte(texte, MAX_TEXTE_DEVIS).replace(/"/g, " ").replace(/\s+/g, " ").trim();
+    if (!s) return null;
+    var motif = "%" + echapperRecherche(s) + "%";
+    var cite = '"' + motif.replace(/\\/g, "\\\\") + '"';
+    return "titre.ilike." + cite + ",client_nom.ilike." + cite;
+  }
+
+  /* ---------- Dates et écarts ---------- */
+
+  function deuxChiffres(n) { return (n < DIX ? "0" : "") + n; }
+
+  /** « 29/11/2026 » (ou « 29/11/2026 à 14 h 05 » avec l'heure), dans le fuseau du navigateur. Date illisible : « — ». */
+  function formatDateFr(iso, avecHeure) {
+    var d = new Date(iso);
+    if (typeof iso !== "string" && typeof iso !== "number" || isNaN(d.getTime())) return "—";
+    var jour = deuxChiffres(d.getDate()) + "/" + deuxChiffres(d.getMonth() + 1) + "/" + d.getFullYear();
+    return avecHeure ? jour + " à " + d.getHours() + " h " + deuxChiffres(d.getMinutes()) : jour;
+  }
+
+  /** Écart de montant avec son signe : « +220 F », « -50 F », « 0 F ». */
+  function formatEcartFcfa(n) {
+    if (!isInt(n)) return "—";
+    return (n > 0 ? "+" : "") + formatFcfa(n);
+  }
+  /** Écart de pourcentage avec son signe, en points : « +1,5 point(s) ». */
+  function formatEcartPoints(p) {
+    if (typeof p !== "number" || !isFinite(p)) return "—";
+    return (p > 0 ? "+" : "") + String(p).replace(".", ",") + NBSP + (Math.abs(p) > 1 ? "points" : "point");
+  }
+
   /* =========================================================
      Messages : erreurs du moteur, avertissements, erreurs de la base
      ========================================================= */
@@ -473,7 +699,7 @@
 
   /**
    * Erreur renvoyée par Supabase -> phrase française, jamais de message technique brut.
-   * contexte : "papier" | "tarif" | "reglages" | "lecture" | "suppression".
+   * contexte : "papier" | "tarif" | "reglages" | "lecture" | "suppression" | "devis".
    */
   function traduireErreurBase(erreur, contexte) {
     var code = String((erreur && erreur.code) || "");
@@ -481,6 +707,12 @@
     var hors = typeof navigator !== "undefined" && navigator && navigator.onLine === false;
     if (hors || /failed to fetch|networkerror|network request failed|load failed|fetch failed/i.test(texte)) return "Pas de connexion internet. Vérifiez votre réseau puis réessayez.";
     if (new RegExp("Limite atteinte : " + LIMITE_PAPIERS + " papiers", "i").test(texte)) return "Vous avez atteint la limite de " + LIMITE_PAPIERS + " papiers. Supprimez-en un avant d'en ajouter.";
+    if (new RegExp("Limite atteinte : " + LIMITE_DEVIS + " devis", "i").test(texte)) return "Vous avez atteint la limite de 2 000 devis. Supprimez-en un avant d'en enregistrer un autre.";
+    if (contexte === "devis" && /imprimerie_devis_json_check/.test(texte)) return "Ce devis est trop volumineux pour être enregistré. Réduisez le nombre d'exemplaires, de charges ou de paliers.";
+    if (contexte === "devis" && /imprimerie_devis_(montants|carnets)_check/.test(texte)) return "Les montants ou le nombre de carnets de ce devis dépassent les limites autorisées.";
+    if (contexte === "devis" && /imprimerie_devis_textes_check/.test(texte)) return "Le titre ou le nom du client est trop long ou contient un caractère interdit (120 caractères au plus).";
+    if (contexte === "devis" && code === "PGRST116") return "Ce devis n'existe plus. Revenez à la liste de vos devis.";
+    if (contexte === "devis" && (code === "23505" || /imprimerie_devis_numero_unique/.test(texte))) return "Le numéro du devis est déjà pris. Réessayez dans un instant.";
     if (/imprimerie_papiers_type_check/.test(texte)) return "Ce type de papier n'est pas encore activé dans votre base. Choisissez « Autre » pour l'instant.";
     if (code === "23505" || /duplicate key|unique constraint/i.test(texte)) return contexte === "papier" ? "Un papier porte déjà ce nom. Choisissez un autre nom." : "Cet enregistrement existe déjà.";
     if (code === "23514" || /check constraint/i.test(texte)) return "Une valeur est en dehors des limites autorisées. Vérifiez les montants et les tailles.";
@@ -488,6 +720,7 @@
     if (code === "42501" || /row-level security|permission denied/i.test(texte)) return "Action non autorisée. Reconnectez-vous puis réessayez.";
     if (/JWT|not authenticated|session/i.test(texte)) return "Votre session a expiré. Reconnectez-vous puis réessayez.";
     if (contexte === "lecture") return "Impossible de charger vos données pour le moment. Réessayez dans un instant.";
+    if (contexte === "suppression") return "La suppression n'a pas pu être effectuée. Réessayez dans un instant.";
     return "L'enregistrement n'a pas pu être effectué. Réessayez dans un instant.";
   }
 
@@ -501,6 +734,12 @@
     papierDepuisFormulaire: papierDepuisFormulaire, formulaireDepuisPapier: formulaireDepuisPapier,
     reglagesDepuisFormulaire: reglagesDepuisFormulaire, formulaireDepuisReglages: formulaireDepuisReglages,
     entreesDepuisFormulaire: entreesDepuisFormulaire,
+    VERSION_CALCUL: VERSION_CALCUL, STATUTS_DEVIS: STATUTS_DEVIS, LIBELLES_STATUT: LIBELLES_STATUT, MAX_TEXTE_DEVIS: MAX_TEXTE_DEVIS, LIMITE_DEVIS: LIMITE_DEVIS, PAGE_DEVIS: PAGE_DEVIS,
+    MAX_JSON_OCTETS: MAX_JSON_OCTETS, LIMITE_JSON_UTILE: LIMITE_JSON_UTILE,
+    octetsUtf8: octetsUtf8, tailleJsonbOctets: tailleJsonbOctets, nettoyerTexte: nettoyerTexte, resultatLisible: resultatLisible,
+    construireLigneDevis: construireLigneDevis, ligneDuplication: ligneDuplication, lireEntreesStockees: lireEntreesStockees,
+    entreesVersFormulaire: entreesVersFormulaire, entreesPourRecalcul: entreesPourRecalcul, comparerResultats: comparerResultats,
+    echapperRecherche: echapperRecherche, filtreRecherche: filtreRecherche, formatDateFr: formatDateFr, formatEcartFcfa: formatEcartFcfa, formatEcartPoints: formatEcartPoints,
     champVersId: champVersId, libelleChamp: libelleChamp, traduireErreurMoteur: traduireErreurMoteur, traduireAvertissement: traduireAvertissement, traduireErreurBase: traduireErreurBase
   };
 });

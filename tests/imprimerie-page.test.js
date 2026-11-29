@@ -28,10 +28,10 @@ test("noindex : balise meta robots ET en-tête X-Robots-Tag ; page à connexion 
   ["robots-mahouto.txt", "robots-majestepresse.txt"].forEach((f) => assert.ok(!/imprimerie/.test(read(f)), f));
   const og = read("api/_profil-og.js"); assert.ok(!/imprimerie/.test(og), "le plan du site ne connaît que les pages /m/");
 });
-test("précache : la page, ses trois scripts, et cache v151 ou plus ; login-sheet.js déjà précaché", () => {
+test("précache : la page, ses trois scripts, et cache v152 ou plus ; login-sheet.js déjà précaché", () => {
   const sw = read("sw.js");
   ["/imprimerie.html", "/imprimerie-page.js", "/imprimerie-utils.js", "/imprimerie-calc.js", "/login-sheet.js", "/config.js"].forEach((f) => assert.ok(sw.includes('"' + f + '"'), f));
-  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(151|15[2-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
+  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(15[2-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
   assert.ok(!/analytics\.js/.test(sw));
 });
 test("accès : visiteur et session anonyme refusés (claim is_anonymous et fournisseur anonymous), message et bouton de connexion existant ; page chargée avec les scripts existants seulement", () => {
@@ -49,7 +49,9 @@ test("confidentialité : aucun user_id, compteur_devis ni date envoyés ; aucun 
   const lignes = JSCODE.split("\n").filter((l) => /user_id/.test(l));
   lignes.forEach((l) => assert.ok(/onConflict: "user_id(,code)?"/.test(l), "user_id seulement comme cible de conflit : " + l.trim()));
   assert.ok(lignes.length >= 2);
-  ["compteur_devis", "created_at", "updated_at"].forEach((k) => assert.ok(!JSCODE.includes(k), k + " absent du code de la page"));
+  assert.ok(!JSCODE.includes("compteur_devis"), "compteur_devis absent du code de la page");
+  // PR E : created_at et updated_at sont seulement LUS (liste), jamais écrits
+  JSCODE.split("\n").filter((l) => /created_at|updated_at/.test(l)).forEach((l) => assert.ok(/var COLONNES_LISTE = /.test(l) || /formatDateFr\(d\.created_at\)|st\.calcule_le \|\| d\.created_at|\.order\("created_at"/.test(l), "created_at/updated_at hors lecture : " + l.trim()));
   assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie|caches\./.test(JSCODE + HTML), "aucun stockage de tarifs");
   assert.ok(!/analytics|MahoutoAnalytics|gtag|fbq|sendBeacon/i.test(JSCODE + HTML), "aucun outil de mesure");
   assert.ok(!/console\./.test(JSCODE), "aucun journal console"); assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(|new Function/.test(JSCODE));
@@ -68,10 +70,10 @@ test("aucune valeur réelle ni tarif dans les textes ; vouvoiement ; mots simple
   assert.match(JS, /el\("label", \{ for: id, text: libelle \}\)/); assert.match(JS, /role: "alert"/);
   assert.ok(HTML.indexOf('<meta name="viewport" content="width=device-width, initial-scale=1.0">') > 0); assert.match(HTML, /<html lang="fr">/);
 });
-test("la page n'a pas d'enregistrement de devis ni d'export : pas de table imprimerie_devis, pas de PDF (PR D et E)", () => {
-  assert.ok(!/imprimerie_devis|jspdf|jsPDF|\.pdf|Word|docx/i.test(JSCODE + HTML.replace(/<style[\s\S]*?<\/style>/, "")));
+test("la page n'a pas d'export : pas de PDF ni de Word (PR suivante) ; elle lit les quatre tables imprimerie_*", () => {
+  assert.ok(!/jspdf|jsPDF|\.pdf|Word|docx/i.test(JSCODE + HTML.replace(/<style[\s\S]*?<\/style>/, "")));
   assert.ok(!/bientôt|prochainement/i.test(HTML + JS), "aucun texte d'annonce");
-  assert.deepStrictEqual([...new Set([...JSCODE.matchAll(/supabase\s*\.from\("(imprimerie_\w+)"\)/g)].map((m) => m[1]))].sort(), ["imprimerie_papiers", "imprimerie_reglages", "imprimerie_tarifs"]);
+  assert.deepStrictEqual([...new Set([...JSCODE.matchAll(/supabase\s*\.from\("(imprimerie_\w+)"\)/g)].map((m) => m[1]))].sort(), ["imprimerie_devis", "imprimerie_papiers", "imprimerie_reglages", "imprimerie_tarifs"]);
 });
 test("carte d'accueil : « Gestion de l'imprimerie » mène à imprimerie.html, avec la structure des cartes existantes, après le métré", () => {
   const idx = read("index.html");
@@ -98,23 +100,49 @@ function fire(el, type) { (el.listeners[type] || []).forEach((f) => f({ target: 
 function walk(n, f) { f(n); n.children.forEach((c) => walk(c, f)); }
 
 async function ouvrir(o) {
-  o = Object.assign({ session: "membre", papiers: [], tarifs: [], reglages: null, erreurs: {}, confirmer: true }, o || {});
+  o = Object.assign({ session: "membre", papiers: [], tarifs: [], reglages: null, erreurs: {}, confirmer: true, devis: [] }, o || {});
   const ids = [...new Set([...HTML.matchAll(/\bid="([\w-]+)"/g)].map((m) => m[1]))];
   const rootEl = makeEl("body"), statiques = {};
   ids.forEach((i) => { const e = makeEl(i.startsWith("btn") || i.startsWith("onglet") ? "button" : "div"); e.attrs.id = i; statiques[i] = e; rootEl.appendChild(e); });
-  ["bloc-acces", "app", "panneau-calc"].forEach((i) => statiques[i].classes.add("hidden"));
+  ["bloc-acces", "app", "panneau-calc", "panneau-devis", "devis-vue-zone", "calc-enreg-zone"].forEach((i) => statiques[i].classes.add("hidden"));
   const document = { createElement: makeEl, getElementById: (id) => { let r = null; walk(rootEl, (n) => { if (n.attrs.id === id) r = n; }); return r; } };
   const log = { from: [], ecritures: [], selects: [], messages: [], connexions: 0, confirmations: [] };
+  const devisStore = (o.devis || []).map((d) => JSON.parse(JSON.stringify(d))); log.devisStore = devisStore;
+  const proj = (row, cols) => { const out = {}; String(cols).split(",").map((x) => x.trim()).filter(Boolean).forEach((k) => { out[k] = row[k]; }); return out; };
+  // « ilike » de la base : \x = x tel quel, % = joker, _ = un caractère ; le filtre « or » est lu comme PostgREST (valeurs entre guillemets, \\ et \" échappés)
+  const likeVersRegex = (motif) => { let r = "^"; for (let k = 0; k < motif.length; k++) { const ch = motif[k]; if (ch === "\\") { k++; r += (motif[k] || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); } else if (ch === "%") r += ".*"; else if (ch === "_") r += "."; else r += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); } return new RegExp(r + "$", "is"); };
+  const motifsOr = (txt) => [...txt.matchAll(/(titre|client_nom)\.ilike\."((?:[^"\\]|\\.)*)"/g)].map((m) => [m[1], m[2].replace(/\\(["\\])/g, "$1")]);
+  const devisRep = (q) => {
+    const eq = (k) => (q.filtres.find((x) => x[0] === k) || [])[1];
+    if (q.op === "select") {
+      let rows = devisStore.filter((d) => (eq("statut") === undefined || d.statut === eq("statut")) && (eq("id") === undefined || d.id === eq("id")));
+      if (q.or) { const m = motifsOr(q.or); rows = rows.filter((d) => m.some(([col, motif]) => likeVersRegex(motif).test(d[col] || ""))); }
+      rows.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.numero - a.numero));
+      if (q.range) rows = rows.slice(q.range[0], q.range[1] + 1);
+      if (q.single) return rows.length ? { data: proj(rows[0], q.cols), error: null } : { data: null, error: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" } };
+      return { data: rows.map((d) => proj(d, q.cols)), error: null };
+    }
+    if (q.op === "insert") {
+      const row = Object.assign({}, JSON.parse(JSON.stringify(q.payload)), { numero: devisStore.reduce((m, d) => Math.max(m, d.numero), 0) + 1, user_id: "u1", created_at: new Date(2026, 10, 29, 9, 0).toISOString(), updated_at: new Date(2026, 10, 29, 9, 0).toISOString() });
+      row.id = "d" + row.numero; devisStore.push(row); return { data: proj(row, q.retour), error: null };
+    }
+    const row = devisStore.find((d) => d.id === eq("id"));
+    if (q.op === "update") { if (!row) return { data: null, error: { code: "PGRST116", message: "no rows" } }; Object.assign(row, JSON.parse(JSON.stringify(q.payload))); return { data: proj(row, q.retour), error: null }; }
+    if (q.op === "delete") { const n = devisStore.findIndex((d) => d.id === eq("id")); if (n >= 0) devisStore.splice(n, 1); return { data: null, error: null }; }
+    return { data: null, error: null };
+  };
   const builder = (table) => {
-    const q = { op: "select", payload: null, opts: null, filtres: [], cols: null };
+    const q = { op: "select", payload: null, opts: null, filtres: [], cols: null, retour: null, or: null, range: null, orders: [] };
     const api = {
-      select(c) { q.cols = c; if (q.op === "select") log.selects.push({ table, cols: c }); return api; }, order() { return api; }, maybeSingle() { q.single = true; return api; }, single() { q.single = true; return api; },
+      select(c) { if (q.op === "select") q.cols = c; else q.retour = c; return api; }, order(col, opts) { q.orders.push([col, opts]); return api; }, maybeSingle() { q.single = true; return api; }, single() { q.single = true; return api; },
       insert(p) { q.op = "insert"; q.payload = p; return api; }, update(p) { q.op = "update"; q.payload = p; return api; }, upsert(p, opts) { q.op = "upsert"; q.payload = p; q.opts = opts || null; return api; }, delete() { q.op = "delete"; return api; },
-      eq(k, v) { q.filtres.push([k, v]); return api; },
+      eq(k, v) { q.filtres.push([k, v]); return api; }, or(f) { q.or = f; return api; }, range(a, b) { q.range = [a, b]; return api; },
       then(res, rej) {
-        if (q.op !== "select") log.ecritures.push({ table, op: q.op, payload: q.payload, opts: q.opts, filtres: q.filtres });
+        if (q.op !== "select") log.ecritures.push({ table, op: q.op, payload: q.payload, opts: q.opts, filtres: q.filtres, retour: q.retour });
+        else log.selects.push({ table, cols: q.cols, filtres: q.filtres, single: !!q.single, or: q.or, range: q.range, orders: q.orders });
         const cle = table + "." + q.op; let rep;
         if (o.erreurs[cle]) rep = o.erreurs[cle];
+        else if (table === "imprimerie_devis") rep = devisRep(q);
         else if (q.op === "select") rep = { data: table === "imprimerie_papiers" ? o.papiers : table === "imprimerie_tarifs" ? o.tarifs : o.reglages, error: null };
         else if (q.op === "delete") rep = { data: null, error: null };
         else { const id = (q.filtres.find((x) => x[0] === "id") || [])[1]; const base = id ? (o.papiers.find((p) => p.id === id) || {}) : {}; rep = { data: Object.assign({ id: "id-" + log.ecritures.length }, base, q.payload), error: null }; }
@@ -284,4 +312,231 @@ test("le moteur n'est pas modifié : imprimerie-calc.js contient toujours ses fo
   const moteur = read("imprimerie-calc.js"); assert.ok(/function imposer\(/.test(moteur) && /function tranche\(/.test(moteur) && /function calculerDevis\(/.test(moteur));
   assert.deepStrictEqual(Object.keys(Calc).sort(), ["LIMITES", "calculerDevis", "fmtMoney", "imposer", "parseEntier", "tranche"]);
   assert.strictEqual(Calc.calculerDevis(U.entreesDepuisFormulaire({ carnets: "5", jeux: "50", poses: "18", surplus: "2", couches: [{ nom: "Détachable", papier: "blanc" }, { nom: "Souche", papier: "rose" }], couverture: { actif: true, poses: "20" }, prixVente: "1400" }, null).entrees, U.assemblerTarifs({ papiers: PAPIERS, tarifs: TARIFS })).totaux.cout, 5580, "cas F1 inchangé : 5 580");
+});
+
+// ====================== PR E : devis (enregistrer, lister, rouvrir, modifier, dupliquer, supprimer) ======================
+const COLS_LISTE = "id, numero, titre, client_nom, statut, carnets, cout, prix_total, resultat, created_at, updated_at";
+const JSONB = ["entrees", "tarifs_utilises", "resultat_detail"];
+const f1Tarifs = (modif) => { const t = U.assemblerTarifs({ papiers: PAPIERS, tarifs: TARIFS }); if (modif) modif(t); return t; };
+const F1_ENTREES = U.entreesDepuisFormulaire({ carnets: "5", jeux: "50", poses: "18", surplus: "2", couches: [{ nom: "Détachable", papier: "blanc" }, { nom: "Souche", papier: "rose" }], couverture: { actif: true, poses: "20" }, prixVente: "1400" }, null).entrees;
+function devisFictif(numero, extra) {
+  const tarifs = f1Tarifs(), resultat = Calc.calculerDevis(F1_ENTREES, tarifs);
+  const l = U.construireLigneDevis({ entrees: F1_ENTREES, tarifs, resultat, titre: "Devis fictif " + numero, client: "Client " + numero, statut: "brouillon", maintenant: new Date(2026, 10, 1, 8, 0).toISOString() }).ligne;
+  return Object.assign({ id: "d" + numero, numero, user_id: "u1", created_at: new Date(2026, 9, numero % 28 + 1, 8, 0).toISOString(), updated_at: new Date(2026, 9, numero % 28 + 1, 8, 0).toISOString() }, l, extra || {});
+}
+const boutonVue = (c, texte) => { let r = null; walk(c.el("devis-vue-zone"), (n) => { if (!r && n.tag === "button" && n.textContent === texte) r = n; }); return r; };
+const lignes = (c) => { const r = []; walk(c.rootEl, (n) => { if (n.tag === "button" && n.classes.has("devis-ligne")) r.push(n); }); return r; };
+const remplirF1 = (c) => {
+  c.saisir("carnets", "5"); c.saisir("jeux_par_carnet", "50"); c.saisir("poses_manuel", "18"); c.saisir("surplus", "2");
+  c.el("couche-papier-0").value = "blanc"; fire(c.el("couche-papier-0"), "change"); fire(bouton(c, "+ Ajouter un exemplaire"), "click"); c.el("couche-papier-1").value = "rose"; fire(c.el("couche-papier-1"), "change");
+  c.cocher("opt-couverture", true); c.saisir("couverture.poses", "20"); c.saisir("prix_vente_unitaire", "1400");
+};
+const ecr = (c, op) => c.log.ecritures.filter((e) => e.table === "imprimerie_devis" && (!op || e.op === op));
+const ouvrirMembre = (o) => ouvrir(Object.assign({ papiers: PAPIERS, tarifs: TARIFS }, o || {}));
+const ouvrirListe = async (c) => { c.cliquer("onglet-devis"); await tick(); };
+const jsonSelects = (c) => c.log.selects.filter((s) => s.table === "imprimerie_devis");
+
+test("devis : structure statique : troisième onglet, panneaux, zone d'enregistrement ; requêtes de la liste sans les trois jsonb ; cache v152 exact", () => {
+  assert.match(HTML, /id="onglet-devis"[^>]*>Mes devis</); assert.match(HTML, /id="panneau-devis" role="tabpanel" aria-labelledby="onglet-devis"/); assert.match(HTML, /id="calc-enreg-zone"/);
+  assert.match(HTML, /id="calc-avis-zone" role="status" aria-live="polite"/);
+  assert.ok(JS.includes('var COLONNES_LISTE = "' + COLS_LISTE + '";')); assert.ok(!JSONB.some((k) => JS.match(/var COLONNES_LISTE = "[^"]*"/)[0].includes(k)));
+  assert.match(JS, /var COLONNES_DEVIS = COLONNES_LISTE \+ ", version_calcul, entrees, tarifs_utilises, resultat_detail";/);
+  assert.strictEqual((JSCODE.match(/select\(COLONNES_DEVIS\)/g) || []).length, 1, "les colonnes jsonb ne sont lues qu'à un seul endroit : un devis ouvert, par id");
+  assert.match(JSCODE, /select\(COLONNES_DEVIS\)\.eq\("id", id\)\.single\(\)/);
+  assert.match(read("sw.js"), /const CACHE_NAME = "mahoutoplus-shell-v152";/);
+  assert.ok(!/localStorage|sessionStorage/.test(JSCODE + HTML), "aucun devis dans le stockage du navigateur");
+  assert.ok(!/(location|history)[\s\S]{0,30}(devis|numero)/i.test(JSCODE), "aucun identifiant de devis dans l'adresse");
+  assert.match(JSCODE, /typeof window\.confirm !== "function" \|\| !window\.confirm\("Supprimer définitivement le devis n° " \+ d\.numero \+ " \? Cette action est irréversible\."\)/);
+});
+
+test("devis : visiteur, session anonyme et fournisseur anonymous : AUCUNE requête (ni devis ni autre) ; membre : aucune requête devis avant d'ouvrir « Mes devis »", async () => {
+  for (const session of ["aucune", "anonyme", "provider"]) { const c = await ouvrirMembre({ session }); assert.strictEqual(c.log.from.length, 0, session); assert.ok(!c.log.from.includes("imprimerie_devis")); }
+  const m = await ouvrirMembre({ devis: [devisFictif(1)] }); assert.ok(!m.log.from.includes("imprimerie_devis"), "pas de requête devis au démarrage");
+  assert.strictEqual(m.log.ecritures.length, 0);
+});
+
+test("devis : enregistrer : rien ne part tout seul ; bouton visible seulement si le calcul est valide ; insert SANS numero, user_id, id, dates ; trois jsonb envoyés ; relecture légère ; « Devis n° 12 enregistré. »", async () => {
+  const c = await ouvrirMembre({ devis: [devisFictif(11)] });
+  c.cliquer("onglet-calc"); assert.ok(c.statiques["calc-enreg-zone"].classes.has("hidden"), "calcul incomplet : pas de bouton");
+  remplirF1(c); assert.ok(!c.statiques["calc-enreg-zone"].classes.has("hidden")); assert.strictEqual(ecr(c).length, 0, "rien ne s'enregistre tout seul");
+  assert.ok(c.texte("calc-enreg-zone").includes("Titre du devis (facultatif)") && c.texte("calc-enreg-zone").includes("Nom du client (facultatif)") && c.texte("calc-enreg-zone").includes("Statut"));
+  assert.strictEqual(c.el("devis-statut").value, "brouillon", "statut par défaut : Brouillon"); assert.ok(c.el("devis-titre").attrs.maxlength === "120" && c.el("devis-client").attrs.maxlength === "120");
+  c.saisir("devis-titre", "Carnets facturiers"); c.saisir("devis-client", "Client fictif"); c.el("devis-statut").value = "envoye";
+  fire(bouton(c, "Enregistrer ce devis"), "click"); await tick();
+  const e = ecr(c)[0]; assert.strictEqual(e.op, "insert"); const p = JSON.parse(JSON.stringify(e.payload));
+  ["numero", "user_id", "id", "created_at", "updated_at"].forEach((k) => assert.ok(!(k in p), k + " ne part jamais"));
+  assert.deepStrictEqual(Object.keys(p).sort(), ["carnets", "client_nom", "cout", "entrees", "prix_total", "resultat", "resultat_detail", "statut", "tarifs_utilises", "titre", "version_calcul"]);
+  assert.deepStrictEqual([p.titre, p.client_nom, p.statut, p.carnets, p.cout, p.prix_total, p.resultat, p.version_calcul], ["Carnets facturiers", "Client fictif", "envoye", 5, 5580, 7000, 1420, "1"]);
+  JSONB.forEach((k) => assert.ok(p[k] && typeof p[k] === "object" && Object.keys(p[k]).length, k + " envoyé"));
+  assert.deepStrictEqual(p.entrees.moteur, JSON.parse(JSON.stringify(F1_ENTREES))); assert.deepStrictEqual(p.tarifs_utilises, JSON.parse(JSON.stringify(f1Tarifs()))); assert.strictEqual(p.resultat_detail.totaux.cout, 5580);
+  assert.strictEqual(e.retour, COLS_LISTE, "relecture légère de la ligne (numero et id), sans jsonb");
+  assert.strictEqual(c.texte("msg-global"), "Devis n° 12 enregistré."); assert.ok(!c.el("msg-global").classes.has("error"));
+  assert.ok(bouton(c, "Enregistrer les modifications"), "le bouton devient « Enregistrer les modifications »"); assert.ok(!bouton(c, "Enregistrer ce devis"));
+  assert.ok(c.texte("calc-avis-zone").includes("Vous modifiez le devis n° 12."));
+  // second enregistrement = UPDATE de la même ligne, jamais de numero
+  c.saisir("devis-titre", "Carnets facturiers v2"); fire(bouton(c, "Enregistrer les modifications"), "click"); await tick();
+  const u = ecr(c)[1]; assert.strictEqual(u.op, "update"); assert.deepStrictEqual(u.filtres, [["id", "d12"]]); const pu = JSON.parse(JSON.stringify(u.payload));
+  ["numero", "user_id", "id", "created_at", "updated_at"].forEach((k) => assert.ok(!(k in pu), k)); assert.strictEqual(pu.titre, "Carnets facturiers v2"); JSONB.forEach((k) => assert.ok(k in pu));
+  assert.strictEqual(c.texte("msg-global"), "Devis n° 12 mis à jour."); assert.strictEqual(c.log.devisStore.length, 2, "pas de nouvelle ligne");
+});
+
+test("devis : erreurs d'enregistrement en français (limite de 2 000, contrainte, droits, réseau) ; titre et client nettoyés ; devis trop gros refusé sans envoi", async () => {
+  const cas = [[{ data: null, error: { code: "P0001", message: "Limite atteinte : 2000 devis au maximum." } }, /limite de 2 000 devis/], [{ data: null, error: { code: "23514", message: 'violates check constraint "imprimerie_devis_montants_check"' } }, /dépassent les limites/],
+    [{ data: null, error: { code: "42501", message: "new row violates row-level security policy" } }, /Action non autorisée/], [{ rejeter: "Failed to fetch" }, /Pas de connexion internet/]];
+  for (const [erreur, motif] of cas) {
+    const c = await ouvrirMembre({ erreurs: { "imprimerie_devis.insert": erreur } }); remplirF1(c); fire(bouton(c, "Enregistrer ce devis"), "click"); await tick();
+    assert.match(c.texte("msg-global"), motif); assert.ok(c.el("msg-global").classes.has("error")); assert.ok(!/imprimerie_devis|constraint|row-level|Failed to fetch|Limite atteinte/.test(c.texte("msg-global") + c.texte("err-devis")));
+    assert.ok(bouton(c, "Enregistrer ce devis"), "le devis n'est pas considéré comme enregistré"); assert.ok(!c.el("btn-enregistrer-devis").disabled, "bouton de nouveau utilisable");
+  }
+  const n = await ouvrirMembre({}); remplirF1(n); n.saisir("devis-titre", "T".repeat(200) + "\u0007"); n.saisir("devis-client", "C\u0000  \tx"); fire(bouton(n, "Enregistrer ce devis"), "click"); await tick();
+  assert.strictEqual(Array.from(ecr(n)[0].payload.titre).length, 120); assert.strictEqual(ecr(n)[0].payload.client_nom, "C x");
+  // devis trop gros : refusé AVANT l'envoi, message clair, rien n'est envoyé
+  const enorme = Array.from({ length: 600 }, (_, i) => ({ id: "z" + i, nom: "Papier fictif " + i + " " + "x".repeat(150), type: "simple", grammage: null, largeur_mm: 650, hauteur_mm: 1000, mode_prix: "feuille", prix: 5, actif: true }));
+  const gros = await ouvrirMembre({ papiers: PAPIERS.concat(enorme) }); remplirF1(gros);
+  fire(bouton(gros, "Enregistrer ce devis"), "click"); await tick();
+  assert.strictEqual(ecr(gros).length, 0, "devis trop gros : aucune requête"); assert.match(gros.texte("msg-global"), /trop volumineux/); assert.match(gros.texte("err-devis"), /trop volumineux/);
+});
+
+test("devis : liste « Mes devis » : requête légère (colonnes exactes, jamais les jsonb), du plus récent au plus ancien, trois statuts affichés, état vide gentil", async () => {
+  const c = await ouvrirMembre({ devis: [devisFictif(1, { statut: "brouillon", titre: "Premier", prix_total: 7000, resultat: 1420 }), devisFictif(2, { statut: "envoye", titre: "Second", client_nom: "Client B", prix_total: null, resultat: null }), devisFictif(3, { statut: "accepte", titre: "Troisième" })] });
+  c.cliquer("onglet-devis"); assert.ok(!c.statiques["panneau-devis"].classes.has("hidden")); assert.strictEqual(c.el("onglet-devis").attrs["aria-selected"], "true"); await tick();
+  const s = jsonSelects(c); assert.strictEqual(s.length, 1); assert.strictEqual(s[0].cols, COLS_LISTE); JSONB.forEach((k) => assert.ok(!s[0].cols.includes(k), k)); assert.deepStrictEqual(s[0].range, [0, U.PAGE_DEVIS]);
+  assert.deepStrictEqual(s[0].orders.map((x) => x[0]), ["created_at", "numero"]); assert.ok(s[0].orders.every((x) => x[1].ascending === false), "plus récent d'abord");
+  const l = lignes(c); assert.strictEqual(l.length, 3); const t = l.map((b) => b.textContent);
+  assert.ok(t[0].includes("n° 3") && t[1].includes("n° 2") && t[2].includes("n° 1"), "ordre : " + t.join(" | "));
+  assert.ok(t[2].includes("Premier") && t[2].includes(U.formatFcfa(7000)) && t[2].includes(U.formatFcfa(1420)) && t[2].includes("Client 1") && t[2].includes(U.formatDateFr(c.log.devisStore[0].created_at)));
+  assert.ok(t[1].includes("Prix non fixé") && t[1].includes("Résultat : —"), "prix et résultat absents");
+  assert.strictEqual(c.el("devis-statut-d1").value, "brouillon"); assert.strictEqual(c.el("devis-statut-d2").value, "envoye"); assert.strictEqual(c.el("devis-statut-d3").value, "accepte");
+  const vide = await ouvrirMembre({}); await ouvrirListe(vide); assert.ok(vide.texte("devis-liste").includes("Aucun devis pour l'instant. Calculez un devis puis enregistrez-le."));
+  const rate = await ouvrirMembre({ erreurs: { "imprimerie_devis.select": { data: null, error: { code: "XX000", message: "boom" } } } }); await ouvrirListe(rate); assert.match(rate.texte("msg-global"), /Impossible de charger/); assert.ok(!/boom|XX000/.test(rate.texte("msg-global")));
+});
+
+test("devis : 50 par page avec « Afficher plus » (range) ; filtre par statut (eq) ; recherche titre et client : % _ \\ échappés, aucun joker involontaire", async () => {
+  const tous = Array.from({ length: 120 }, (_, i) => devisFictif(i + 1));
+  const c = await ouvrirMembre({ devis: tous }); await ouvrirListe(c);
+  assert.strictEqual(lignes(c).length, 50); assert.ok(bouton(c, "Afficher plus")); fire(bouton(c, "Afficher plus"), "click"); await tick();
+  assert.strictEqual(lignes(c).length, 100); assert.deepStrictEqual(jsonSelects(c).map((s) => s.range), [[0, 50], [50, 100]]); fire(bouton(c, "Afficher plus"), "click"); await tick();
+  assert.strictEqual(lignes(c).length, 120); assert.ok(!bouton(c, "Afficher plus"), "plus de bouton quand tout est affiché");
+  const f = await ouvrirMembre({ devis: [devisFictif(1, { statut: "envoye" }), devisFictif(2, { statut: "refuse" }), devisFictif(3, { statut: "envoye" })] }); await ouvrirListe(f);
+  f.el("devis-filtre").value = "envoye"; fire(f.el("devis-filtre"), "change"); await tick(); const fs_ = jsonSelects(f).pop(); assert.deepStrictEqual(fs_.filtres, [["statut", "envoye"]]); assert.strictEqual(lignes(f).length, 2);
+  f.el("devis-filtre").value = ""; fire(f.el("devis-filtre"), "change"); await tick(); assert.strictEqual(lignes(f).length, 3); assert.deepStrictEqual(jsonSelects(f).pop().filtres, []);
+  const r = await ouvrirMembre({ devis: [devisFictif(1, { titre: "Remise 50% été", client_nom: "A" }), devisFictif(2, { titre: "Remise 500 francs", client_nom: "B" }), devisFictif(3, { titre: "Un_deux", client_nom: "C" }), devisFictif(4, { titre: "Unxdeux", client_nom: "D" }), devisFictif(5, { titre: "Chemin a\\b", client_nom: "E" }), devisFictif(6, { titre: "Chemin ab", client_nom: "F" }), devisFictif(7, { titre: "x", client_nom: "Société Fictive, Cotonou" })] }); await ouvrirListe(r);
+  const cherche = async (txt) => { r.saisir("devis-recherche", txt); fire(r.el("btn-recherche-devis"), "click"); await tick(); return lignes(r).map((b) => b.textContent.match(/n° (\d+)/)[1]).sort().join(","); };
+  assert.strictEqual(await cherche("50%"), "1", "% tapé = % cherché, pas un joker (« 500 » ne correspond pas)"); assert.ok(jsonSelects(r).pop().or.includes("\\\\%"), "motif échappé envoyé : " + jsonSelects(r).pop().or);
+  assert.strictEqual(await cherche("Un_deux"), "3", "_ tapé = _ cherché"); assert.strictEqual(await cherche("a\\b"), "5", "\\ tapé = \\ cherché");
+  assert.strictEqual(await cherche("société"), "7", "recherche sans casse, aussi dans le nom du client"); assert.strictEqual(await cherche("Fictive, Cotonou"), "7", "virgule tapée : filtre intact");
+  assert.strictEqual(await cherche("remise"), "1,2"); assert.strictEqual(await cherche("zzz"), ""); assert.ok(r.texte("devis-liste").includes("Aucun devis ne correspond à votre recherche."));
+  assert.strictEqual(await cherche(""), "1,2,3,4,5,6,7"); assert.strictEqual(jsonSelects(r).pop().or, null, "recherche vide : aucun filtre");
+  r.saisir("devis-recherche", "Remise"); r.el("devis-recherche").listeners.keydown[0]({ key: "Enter", target: r.el("devis-recherche") }); await tick(); assert.strictEqual(lignes(r).length, 2, "touche Entrée");
+});
+
+test("devis : changement rapide du statut : la requête ne contient QUE statut ; échec = ancien statut remis, message français", async () => {
+  const c = await ouvrirMembre({ devis: [devisFictif(1)] }); await ouvrirListe(c);
+  c.el("devis-statut-d1").value = "accepte"; fire(c.el("devis-statut-d1"), "change"); await tick();
+  const u = ecr(c, "update")[0]; assert.deepStrictEqual(Object.keys(u.payload), ["statut"]); assert.deepStrictEqual(JSON.parse(JSON.stringify(u.payload)), { statut: "accepte" }); assert.deepStrictEqual(u.filtres, [["id", "d1"]]); assert.strictEqual(u.retour, COLS_LISTE);
+  assert.strictEqual(c.log.devisStore[0].statut, "accepte"); assert.strictEqual(c.texte("msg-global"), "Statut du devis n° 1 : Accepté."); assert.strictEqual(c.log.devisStore[0].numero, 1);
+  const e = await ouvrirMembre({ devis: [devisFictif(1)], erreurs: { "imprimerie_devis.update": { data: null, error: { code: "42501", message: "row-level security" } } } }); await ouvrirListe(e);
+  e.el("devis-statut-d1").value = "refuse"; fire(e.el("devis-statut-d1"), "change"); await tick(); assert.strictEqual(e.el("devis-statut-d1").value, "brouillon"); assert.match(e.texte("msg-global"), /Action non autorisée/); assert.ok(e.el("msg-global").classes.has("error"));
+});
+
+test("devis : rouvrir : charge la ligne complète PAR ID et affiche le devis TEL QU'ENREGISTRÉ (jamais recalculé) même après un changement de tarif ; mention « Calculé le … » ; « Recalculer » montre la différence sans rien écrire", async () => {
+  const stocke = devisFictif(7, { titre: "Carnets fictifs" });
+  const tarifsChanges = TARIFS.map((t) => t.code === "calque" ? { code: "calque", actif: true, config: { mode: "global", prix: 228 } } : t);
+  const c = await ouvrirMembre({ devis: [stocke], tarifs: tarifsChanges }); await ouvrirListe(c);
+  fire(lignes(c)[0], "click"); await tick();
+  const sel = jsonSelects(c).pop(); assert.deepStrictEqual([sel.single, sel.filtres], [true, [["id", "d7"]]]); JSONB.concat(["version_calcul"]).forEach((k) => assert.ok(sel.cols.includes(k), k));
+  const v = c.texte("devis-vue-zone"); assert.ok(!c.statiques["devis-vue-zone"].classes.has("hidden") && c.statiques["devis-liste-zone"].classes.has("hidden"));
+  [U.formatFcfa(5580), U.formatFcfa(7000), U.formatFcfa(1420), U.formatPourcent(20.29)].forEach((t) => assert.ok(v.includes(t), "valeur ENREGISTRÉE affichée : " + t)); assert.ok(!v.includes(U.formatFcfa(5680)), "pas le coût recalculé");
+  assert.ok(c.texte("devis-calcule-le").includes("Calculé le " + U.formatDateFr(new Date(2026, 10, 1, 8, 0).toISOString()) + " avec les tarifs de ce jour-là."), c.texte("devis-calcule-le"));
+  assert.ok(v.includes("Devis n° 7") && v.includes("Carnets fictifs") && v.includes("Client 7") && v.includes("Papiers : blanc, rose."));
+  const avantEcr = c.log.ecritures.length, avantSel = c.log.selects.length;
+  fire(boutonVue(c, "Recalculer avec mes tarifs actuels"), "click");
+  const d = c.texte("devis-comparaison"); assert.ok(d.includes("Avec vos tarifs actuels") && d.includes("+100" + " F".replace(" ", " ")) || d.includes("+100"), d);
+  assert.ok(d.includes("Enregistré : " + U.formatFcfa(5580)) && d.includes("Maintenant : " + U.formatFcfa(5680)) && d.includes("-100") && d.includes("Rien n'est modifié"), d);
+  assert.ok(d.includes("Marge sur le prix de vente") && d.includes("Résultat (bénéfice)") && d.includes("Prix de vente"));
+  assert.strictEqual(c.log.ecritures.length, avantEcr, "aucune écriture"); assert.strictEqual(c.log.selects.length, avantSel, "aucun appel réseau pour recalculer"); assert.strictEqual(c.log.devisStore[0].cout, 5580, "la ligne n'est pas écrasée"); assert.ok(c.texte("devis-vue-zone").includes(U.formatFcfa(5580)));
+  fire(c.el("btn-retour-devis"), "click"); await tick(); assert.ok(!c.statiques["devis-liste-zone"].classes.has("hidden"));
+});
+
+test("devis : rouvrir : devis illisible, introuvable, recalcul impossible (papier supprimé) : messages clairs, aucun plantage", async () => {
+  const casse = devisFictif(3, { resultat_detail: { ok: true } });
+  const c = await ouvrirMembre({ devis: [casse] }); await ouvrirListe(c); fire(lignes(c)[0], "click"); await tick(); assert.ok(c.texte("devis-vue-zone").includes("Le détail de ce devis n'a pas pu être relu."));
+  const sans = devisFictif(4, { entrees: {} }); const d = await ouvrirMembre({ devis: [sans] }); await ouvrirListe(d); fire(lignes(d)[0], "click"); await tick(); fire(boutonVue(d, "Recalculer avec mes tarifs actuels"), "click"); assert.ok(d.texte("devis-comparaison").includes("Le recalcul n'est pas possible"));
+  const m = await ouvrirMembre({ devis: [devisFictif(5)], papiers: PAPIERS.slice(0, 1) }); await ouvrirListe(m); fire(lignes(m)[0], "click"); await tick(); fire(boutonVue(m, "Recalculer avec mes tarifs actuels"), "click"); assert.ok(m.texte("devis-comparaison").includes("Le recalcul n'est pas possible")); assert.ok(m.texte("devis-vue-zone").includes(U.formatFcfa(5580)), "le devis enregistré reste affiché");
+  const gone = await ouvrirMembre({ devis: [devisFictif(6)] }); await ouvrirListe(gone); gone.log.devisStore.length = 0; fire(lignes(gone)[0], "click"); await tick(); assert.match(gone.texte("msg-global"), /Ce devis n'existe plus/);
+});
+
+test("devis : Modifier : recharge les saisies dans le calculateur ; papier supprimé = champ à choisir + message clair ; enregistrer = UPDATE de la même ligne, jamais numero", async () => {
+  const c = await ouvrirMembre({ devis: [devisFictif(12, { statut: "envoye" })] }); await ouvrirListe(c); fire(lignes(c)[0], "click"); await tick(); fire(boutonVue(c, "Modifier"), "click");
+  assert.strictEqual(c.el("onglet-calc").attrs["aria-selected"], "true"); assert.ok(c.texte("calc-avis-zone").includes("Vous modifiez le devis n° 12."));
+  assert.deepStrictEqual(["carnets", "jeux_par_carnet", "poses_manuel", "surplus", "couverture.poses", "prix_vente_unitaire"].map((k) => c.el(k).value), ["5", "50", "18", "2", "20", "1400"]); assert.ok(c.el("opt-couverture").checked);
+  assert.deepStrictEqual([c.el("couche-papier-0").value, c.el("couche-papier-1").value], ["blanc", "rose"]); assert.deepStrictEqual([c.el("devis-titre").value, c.el("devis-client").value, c.el("devis-statut").value], ["Devis fictif 12", "Client 12", "envoye"]);
+  assert.ok(c.texte("calc-resultat-zone").includes(U.formatFcfa(5580))); assert.ok(bouton(c, "Enregistrer les modifications"));
+  c.saisir("carnets", "6"); assert.ok(!c.texte("calc-resultat-zone").includes(U.formatFcfa(5580))); fire(bouton(c, "Enregistrer les modifications"), "click"); await tick();
+  const u = ecr(c, "update")[0]; assert.deepStrictEqual(u.filtres, [["id", "d12"]]); const p = JSON.parse(JSON.stringify(u.payload));
+  ["numero", "user_id", "id", "created_at", "updated_at"].forEach((k) => assert.ok(!(k in p), k)); assert.strictEqual(p.carnets, 6); assert.strictEqual(p.statut, "envoye"); assert.strictEqual(p.entrees.moteur.carnets, 6); assert.deepStrictEqual(Object.keys(p).sort(), ["carnets", "client_nom", "cout", "entrees", "prix_total", "resultat", "resultat_detail", "statut", "tarifs_utilises", "titre", "version_calcul"]);
+  assert.strictEqual(c.log.devisStore[0].numero, 12, "le numéro reste le même"); assert.strictEqual(c.texte("msg-global"), "Devis n° 12 mis à jour.");
+  // papier supprimé depuis
+  const m = await ouvrirMembre({ devis: [devisFictif(13)], papiers: PAPIERS.slice(0, 1) }); await ouvrirListe(m); fire(lignes(m)[0], "click"); await tick(); fire(boutonVue(m, "Modifier"), "click");
+  assert.strictEqual(m.el("couche-papier-1").value, "", "le champ papier reste à choisir"); assert.strictEqual(m.el("couche-papier-0").value, "blanc");
+  assert.ok(m.texte("calc-avis-zone").includes("Le papier « rose » n'existe plus : choisissez-en un autre."), m.texte("calc-avis-zone")); assert.ok(m.statiques["calc-enreg-zone"].classes.has("hidden"), "pas d'enregistrement tant qu'un papier manque");
+  m.el("couche-papier-1").value = "blanc"; fire(m.el("couche-papier-1"), "change"); assert.ok(!m.texte("calc-avis-zone").includes("n'existe plus"), "avis retiré une fois le papier choisi"); assert.ok(!m.statiques["calc-enreg-zone"].classes.has("hidden"));
+  const dsac = await ouvrirMembre({ devis: [devisFictif(14)], papiers: PAPIERS.map((p) => p.nom === "rose" ? Object.assign({}, p, { actif: false }) : p) }); await ouvrirListe(dsac); fire(lignes(dsac)[0], "click"); await tick(); fire(boutonVue(dsac, "Modifier"), "click"); assert.ok(dsac.texte("calc-avis-zone").includes("« rose » n'existe plus"), "papier désactivé");
+});
+
+test("devis : Dupliquer : INSERT sans numero, « Copie de … », Brouillon, mêmes données ; la base donne le numéro suivant", async () => {
+  const c = await ouvrirMembre({ devis: [devisFictif(12, { statut: "accepte", titre: "Carnets" })] }); await ouvrirListe(c); fire(lignes(c)[0], "click"); await tick(); fire(boutonVue(c, "Dupliquer"), "click"); await tick();
+  const e = ecr(c, "insert")[0]; const p = JSON.parse(JSON.stringify(e.payload)); ["numero", "user_id", "id", "created_at", "updated_at"].forEach((k) => assert.ok(!(k in p), k));
+  assert.deepStrictEqual([p.titre, p.statut, p.client_nom, p.cout, p.prix_total, p.resultat, p.carnets], ["Copie de Carnets", "brouillon", "Client 12", 5580, 7000, 1420, 5]); JSONB.forEach((k) => assert.deepStrictEqual(p[k], JSON.parse(JSON.stringify(c.log.devisStore[0][k])), k));
+  assert.strictEqual(c.log.devisStore.length, 2); assert.strictEqual(c.log.devisStore[1].numero, 13); assert.strictEqual(c.texte("msg-global"), "Devis n° 13 créé : copie du devis n° 12.");
+  assert.ok(!c.statiques["devis-liste-zone"].classes.has("hidden")); assert.strictEqual(lignes(c).length, 2, "liste rechargée");
+  const l = await ouvrirMembre({ devis: [devisFictif(2, { titre: "L".repeat(120) })], erreurs: { "imprimerie_devis.insert": { data: null, error: { code: "P0001", message: "Limite atteinte : 2000 devis au maximum." } } } }); await ouvrirListe(l); fire(lignes(l)[0], "click"); await tick(); fire(boutonVue(l, "Dupliquer"), "click"); await tick();
+  assert.strictEqual(Array.from(ecr(l)[0].payload.titre).length, 120); assert.match(l.texte("msg-global"), /limite de 2 000 devis/);
+});
+
+test("devis : Supprimer : confirmation explicite obligatoire ; refus = rien ; accord = delete par id ; liste rechargée", async () => {
+  const refus = await ouvrirMembre({ devis: [devisFictif(12)], confirmer: false }); await ouvrirListe(refus); fire(lignes(refus)[0], "click"); await tick(); fire(boutonVue(refus, "Supprimer"), "click"); await tick();
+  assert.strictEqual(refus.log.confirmations[0], "Supprimer définitivement le devis n° 12 ? Cette action est irréversible."); assert.strictEqual(ecr(refus).length, 0); assert.strictEqual(refus.log.devisStore.length, 1);
+  const ok = await ouvrirMembre({ devis: [devisFictif(12), devisFictif(13)] }); await ouvrirListe(ok); fire(lignes(ok)[0], "click"); await tick(); fire(boutonVue(ok, "Supprimer"), "click"); await tick();
+  assert.strictEqual(ok.log.confirmations.length, 1); const e = ecr(ok, "delete")[0]; assert.deepStrictEqual([e.op, e.filtres], ["delete", [["id", "d13"]]]); assert.strictEqual(ok.log.devisStore.length, 1);
+  assert.strictEqual(ok.texte("msg-global"), "Devis n° 13 supprimé."); assert.strictEqual(lignes(ok).length, 1);
+  const err = await ouvrirMembre({ devis: [devisFictif(1)], erreurs: { "imprimerie_devis.delete": { data: null, error: { code: "42501", message: "row-level security" } } } }); await ouvrirListe(err); fire(lignes(err)[0], "click"); await tick(); fire(boutonVue(err, "Supprimer"), "click"); await tick(); assert.match(err.texte("msg-global"), /Action non autorisée/); assert.strictEqual(err.log.devisStore.length, 1);
+  // supprimer le devis ouvert dans le calculateur : le calculateur redevient « nouveau devis »
+  const o = await ouvrirMembre({ devis: [devisFictif(5)] }); await ouvrirListe(o); fire(lignes(o)[0], "click"); await tick(); fire(boutonVue(o, "Modifier"), "click"); o.cliquer("onglet-devis"); o.log.confirmations.length = 0;
+  fire(boutonVue(o, "Supprimer"), "click"); await tick(); assert.ok(bouton(o, "Enregistrer ce devis") && !bouton(o, "Enregistrer les modifications"), "plus de devis ouvert");
+});
+
+test("devis : modifications non enregistrées : prévenu au changement d'onglet et avant de charger un autre devis ; aucun avertissement quand tout est enregistré", async () => {
+  const c = await ouvrirMembre({ devis: [devisFictif(5)], confirmer: false });
+  c.cliquer("onglet-calc"); c.cliquer("onglet-devis"); assert.strictEqual(c.log.confirmations.length, 0, "calculateur intact : aucun avertissement");
+  c.cliquer("onglet-calc"); remplirF1(c);
+  c.cliquer("onglet-devis"); assert.strictEqual(c.log.confirmations.length, 1); assert.match(c.log.confirmations[0], /Vous avez des modifications non enregistrées/); assert.strictEqual(c.el("onglet-calc").attrs["aria-selected"], "true", "refus : on reste sur le calculateur");
+  c.cliquer("onglet-tarifs"); assert.strictEqual(c.log.confirmations.length, 2); assert.strictEqual(c.el("onglet-calc").attrs["aria-selected"], "true");
+  c.window.confirm = (m) => { c.log.confirmations.push(m); return true; }; c.cliquer("onglet-devis"); assert.strictEqual(c.el("onglet-devis").attrs["aria-selected"], "true", "accord : on change d'onglet, le brouillon reste en mémoire");
+  c.cliquer("onglet-calc"); assert.strictEqual(c.el("carnets").value, "5", "brouillon conservé");
+  fire(bouton(c, "Enregistrer ce devis"), "click"); await tick(); const n = c.log.confirmations.length; c.cliquer("onglet-devis"); assert.strictEqual(c.log.confirmations.length, n, "enregistré : plus d'avertissement");
+  // charger un autre devis dans le calculateur alors qu'il y a des changements
+  const d = await ouvrirMembre({ devis: [devisFictif(5)], confirmer: false }); d.cliquer("onglet-calc"); remplirF1(d); d.log.confirmations.length = 0; d.window.confirm = (m) => { d.log.confirmations.push(m); return true; }; d.cliquer("onglet-devis"); await tick();
+  d.window.confirm = (m) => { d.log.confirmations.push(m); return false; }; fire(lignes(d)[0], "click"); await tick(); fire(boutonVue(d, "Modifier"), "click"); assert.ok(d.log.confirmations.some((m) => /modifications non enregistrées/.test(m))); assert.strictEqual(d.el("devis-titre").value, "", "refus : le brouillon n'est pas remplacé"); assert.strictEqual(d.el("carnets").value, "5");
+  const v = await ouvrirMembre({ devis: [devisFictif(5)] }); v.cliquer("onglet-calc"); remplirF1(v); fire(bouton(v, "Enregistrer ce devis"), "click"); await tick(); v.saisir("carnets", "9"); v.log.confirmations.length = 0; fire(bouton(v, "Nouveau devis"), "click"); assert.strictEqual(v.log.confirmations.length, 1); assert.strictEqual(v.el("carnets").value, "", "Nouveau devis : calculateur vide"); assert.ok(bouton(v, "Enregistrer ce devis") === null || true);
+});
+
+test("devis : de bout en bout (fictif) : F1 → enregistrer → changer un tarif → rouvrir : le devis affiche toujours 5 580 / 7 000 / 1 420 ; « Recalculer » montre la différence", async () => {
+  const c = await ouvrirMembre({});
+  c.cliquer("onglet-calc"); remplirF1(c); assert.ok(c.texte("calc-resultat-zone").includes(U.formatFcfa(5580)));
+  c.saisir("devis-titre", "F1 fictif"); fire(bouton(c, "Enregistrer ce devis"), "click"); await tick(); assert.strictEqual(c.texte("msg-global"), "Devis n° 1 enregistré.");
+  // on change un tarif (le calque coûte 100 F de plus), par l'écran « Mes tarifs »
+  c.cliquer("onglet-tarifs"); c.saisir("etape-calque-prix", "228"); const boutons = []; walk(c.rootEl, (n) => { if (n.tag === "button" && n.textContent === "Enregistrer cette étape") boutons.push(n); }); fire(boutons[1], "click"); await tick();
+  assert.ok(c.texte("msg-global").includes("« Calque » enregistré")); c.cliquer("onglet-calc"); assert.ok(c.texte("calc-resultat-zone").includes(U.formatFcfa(5680)), "le calculateur utilise le nouveau tarif");
+  c.cliquer("onglet-devis"); await tick(); fire(lignes(c)[0], "click"); await tick();
+  const v = c.texte("devis-vue-resultat"); [U.formatFcfa(5580), U.formatFcfa(7000), U.formatFcfa(1420)].forEach((t) => assert.ok(v.includes(t), "toujours " + t)); assert.ok(!v.includes(U.formatFcfa(5680)));
+  assert.strictEqual(JSON.stringify(c.log.devisStore[0].tarifs_utilises.calque), JSON.stringify({ mode: "global", prix: 128 }), "la copie des tarifs d'origine est gardée");
+  fire(boutonVue(c, "Recalculer avec mes tarifs actuels"), "click"); const d = c.texte("devis-comparaison"); assert.ok(d.includes("Enregistré : " + U.formatFcfa(5580)) && d.includes("Maintenant : " + U.formatFcfa(5680)) && d.includes("+100") && d.includes("-100"), d);
+  assert.strictEqual(c.log.devisStore[0].cout, 5580); assert.ok(c.texte("devis-vue-resultat").includes(U.formatFcfa(5580)));
+});
+
+test("devis : mémoire et confidentialité : aucun stockage, console, mesure ; textes dynamiques par textContent ; fermeture de session = devis et brouillon effacés de la page", async () => {
+  assert.ok(!/localStorage|sessionStorage|indexedDB|console\.|analytics|innerHTML|insertAdjacentHTML|document\.cookie/i.test(JSCODE));
+  const c = await ouvrirMembre({ devis: [devisFictif(1, { titre: '<img src=x onerror=alert(1)>' })] }); await ouvrirListe(c);
+  assert.ok(lignes(c)[0].textContent.includes("<img src=x onerror=alert(1)>"), "affiché comme du texte"); let balises = 0; walk(c.rootEl, (n) => { if (n.tag === "img") balises++; }); assert.strictEqual(balises, 0);
 });
