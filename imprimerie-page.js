@@ -16,7 +16,7 @@
 (function () {
   "use strict";
 
-  var U = window.ImprimerieUtils, Calc = window.ImprimerieCalc, cfg = window.MAHOUTO_CONFIG;
+  var U = window.ImprimerieUtils, Calc = window.ImprimerieCalc, Pdf = window.ImprimerieDevisPdf, cfg = window.MAHOUTO_CONFIG;
   var $ = function (id) { return document.getElementById(id); };
 
   var COLONNES_PAPIER = "id, nom, type, grammage, largeur_mm, hauteur_mm, mode_prix, prix, actif";
@@ -959,7 +959,79 @@
       barre.appendChild(n);
     });
     zone.appendChild(barre);
+    zone.appendChild(rendrePdf(d));
     zone.appendChild(el("div", { id: "devis-comparaison", "aria-live": "polite" }));
+  }
+
+  /* ---------- Devis : PDF pour le client (produit sur l'appareil, jamais envoyé à un serveur) ---------- */
+
+  var jspdfPret = null;
+  // jsPDF n'est chargé qu'au clic, depuis NOTRE fichier seulement (aucun CDN). Hors ligne : voir le message d'échec.
+  function chargerJsPdf() {
+    if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve();
+    if (jspdfPret) return jspdfPret;
+    jspdfPret = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.onload = function () { if (window.jspdf && window.jspdf.jsPDF) resolve(); else reject(new Error("jspdf")); };
+      s.onerror = function () { reject(new Error("jspdf")); };
+      s.src = "assets/jspdf.umd.min.js";
+      (document.head || document.body).appendChild(s);
+    }).catch(function (e) { jspdfPret = null; throw e; });
+    return jspdfPret;
+  }
+
+  function peutPartagerPdf() {
+    try {
+      if (typeof navigator === "undefined" || !navigator || typeof navigator.share !== "function" || typeof navigator.canShare !== "function" || typeof File !== "function") return false;
+      return navigator.canShare({ files: [new File(["%PDF"], "Devis.pdf", { type: "application/pdf" })] }) === true;
+    } catch (e) { return false; }
+  }
+
+  function rendrePdf(d) {
+    var zone = el("div", { id: "devis-pdf-zone" });
+    if (!(typeof d.prix_total === "number" && d.prix_total > 0)) {
+      zone.appendChild(boite("info", "Ce devis n'a pas de prix de vente : saisissez-en un dans le calculateur, puis enregistrez-le."));
+      return zone;
+    }
+    var barre = el("div", { class: "actions" });
+    var tel = el("button", { type: "button", class: "btn btn-gold", id: "btn-pdf-telecharger", text: "Télécharger le PDF" });
+    tel.addEventListener("click", function () { produirePdf(d, false); });
+    barre.appendChild(tel);
+    if (peutPartagerPdf()) {
+      var part = el("button", { type: "button", class: "btn btn-ghost", id: "btn-pdf-partager", text: "Partager" });
+      part.addEventListener("click", function () { produirePdf(d, true); });
+      barre.appendChild(part);
+    }
+    zone.appendChild(barre);
+    zone.appendChild(el("div", { class: "hint", text: "Le PDF est préparé sur votre appareil : il n'est envoyé nulle part, sauf si vous le partagez vous-même. Il ne montre que le prix de vente." }));
+    var nom = donnees.reglages && typeof donnees.reglages.entreprise_nom === "string" ? donnees.reglages.entreprise_nom.trim() : "";
+    if (!nom) zone.appendChild(el("div", { class: "hint", id: "devis-pdf-aide", text: "Complétez « Mon imprimerie » dans « Mes tarifs » pour un devis plus professionnel." }));
+    return zone;
+  }
+
+  async function produirePdf(d, partager) {
+    if (occupe) return;
+    occupe = true; message("Préparation du PDF…", false);
+    try {
+      try { await chargerJsPdf(); } catch (e) { message("Le PDF n'a pas pu être préparé. Vérifiez votre connexion puis réessayez.", true); return; }
+      var modele = Pdf.modeleDocument(d, donnees.reglages, new Date());
+      if (!modele) { message("Ce devis n'a pas de prix de vente : saisissez-en un dans le calculateur, puis enregistrez-le.", true); return; }
+      var nom = Pdf.nomFichier(d.numero);
+      var blob = new Blob([Pdf.dessinerPdf(window.jspdf.jsPDF, modele)], { type: "application/pdf" });
+      if (partager) {
+        try { await navigator.share({ files: [new File([blob], nom, { type: "application/pdf" })], title: "Devis n° " + d.numero }); message("", false); }
+        catch (e) { message(e && e.name === "AbortError" ? "" : "Le partage n'a pas abouti. Vous pouvez télécharger le PDF puis l'envoyer vous-même.", !(e && e.name === "AbortError")); }
+        return;
+      }
+      var lien = document.createElement("a");
+      var adresse = URL.createObjectURL(blob);
+      lien.href = adresse; lien.download = nom;
+      (document.body || document.head).appendChild(lien);
+      lien.click();
+      if (lien.parentNode && lien.parentNode.removeChild) lien.parentNode.removeChild(lien);
+      setTimeout(function () { URL.revokeObjectURL(adresse); }, 10000);
+      message("PDF du devis n° " + d.numero + " prêt (" + nom + ").", false);
+    } catch (e) { message("Le PDF n'a pas pu être préparé. Réessayez dans un instant.", true); } finally { occupe = false; }
   }
 
   // Recalcul À PART avec les tarifs d'aujourd'hui : on montre la différence, rien n'est écrasé ni envoyé.
