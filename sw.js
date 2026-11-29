@@ -2,7 +2,7 @@
 // Hors-ligne ou fichier absent : on retombe sur la marque par défaut, le service worker ne doit jamais échouer ici.
 try { importScripts("/brand.js"); } catch (e) { /* repli : marque par défaut */ }
 
-const CACHE_NAME = "mahoutoplus-shell-v152";
+const CACHE_NAME = "mahoutoplus-shell-v153";
 const SHARE_CACHE_NAME = "mahoutoplus-share-v1";
 
 const APP_SHELL = [
@@ -376,6 +376,16 @@ self.addEventListener("fetch", event => {
    */
 
   if (url.pathname.startsWith("/api/")) {
+    return;
+  }
+
+  /*
+   * Données privées de la gestion de l'imprimerie (tables imprimerie_* de
+   * la base de données) : jamais mises en cache, toujours lues sur le réseau. Sinon une
+   * liste de devis lue juste après une suppression pouvait être l'ancienne copie.
+   */
+
+  if (url.pathname.indexOf("/rest/v1/imprimerie_") === 0) {
     return;
   }
 
