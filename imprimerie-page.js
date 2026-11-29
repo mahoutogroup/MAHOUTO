@@ -127,7 +127,7 @@
 
   /* ---------- Mes tarifs : papiers ---------- */
 
-  var LIBELLES_TYPE = { simple: "Papier simple", cb: "Autocopiant — dessus (CB)", cfb: "Autocopiant — milieu (CFB)", cf: "Autocopiant — dessous (CF)", carton: "Carton", autre: "Autre" };
+  var LIBELLES_TYPE = U.LIBELLES_TYPE_PAPIER;
   var LIBELLES_MODE_PAPIER = { feuille: "À la feuille", rame: "À la rame (500 feuilles)" };
 
   function rendrePapiers() {
@@ -142,7 +142,7 @@
           el("span", { class: "i-label", text: p.nom }),
           el("span", { class: "i-amount", text: U.formatFcfa(p.prix) + " · " + (LIBELLES_MODE_PAPIER[p.mode_prix] || "") })
         ]),
-        el("div", { class: "i-detail", text: (LIBELLES_TYPE[p.type] || "") + " · " + U.formatNombre(p.largeur_mm) + " × " + U.formatNombre(p.hauteur_mm) + " mm" + (p.grammage ? " · " + p.grammage + " g" : "") + (p.actif === false ? " · désactivé" : "") })
+        el("div", { class: "i-detail", text: (LIBELLES_TYPE[p.type] || "") + " · " + U.mmVersCm(p.largeur_mm) + " × " + U.mmVersCm(p.hauteur_mm) + " cm" + (p.grammage ? " · " + p.grammage + " g" : "") + (p.actif === false ? " · désactivé" : "") })
       ]);
       var actions = el("div", { class: "actions" });
       var modifier = el("button", { type: "button", class: "btn btn-ghost", text: "Modifier" });
@@ -162,8 +162,8 @@
     var c1 = champ("papier-nom", "Nom du papier", { pleine: true, texte: true, max: 80, valeur: f.nom });
     var c2 = champ("papier-type", "Type", { select: U.TYPES_PAPIER.map(function (t) { return [t, LIBELLES_TYPE[t]]; }), valeur: f.type });
     var c3 = champ("papier-grammage", "Grammage en g/m² (facultatif)", { valeur: f.grammage });
-    var c4 = champ("papier-largeur_mm", "Largeur de la feuille (mm)", { valeur: f.largeur_mm });
-    var c5 = champ("papier-hauteur_mm", "Hauteur de la feuille (mm)", { valeur: f.hauteur_mm });
+    var c4 = champ("papier-largeur_cm", "Largeur de la feuille (cm)", { decimal: true, valeur: f.largeur_cm, aide: "Une décimale au plus, par exemple 14,8." });
+    var c5 = champ("papier-hauteur_cm", "Hauteur de la feuille (cm)", { decimal: true, valeur: f.hauteur_cm });
     var c6 = champ("papier-mode_prix", "Prix", { select: U.MODES_PRIX_PAPIER.map(function (m) { return [m, LIBELLES_MODE_PAPIER[m]]; }), valeur: f.mode_prix });
     var c7 = champ("papier-prix", "Prix en francs (F)", { valeur: f.prix });
     [c1, c2, c3, c4, c5, c6, c7].forEach(function (c) { grille.appendChild(c.wrap); });
@@ -178,12 +178,12 @@
   }
 
   function lirePapierFormulaire(actif) {
-    return { nom: valeur("papier-nom"), type: valeur("papier-type"), grammage: valeur("papier-grammage"), largeur_mm: valeur("papier-largeur_mm"), hauteur_mm: valeur("papier-hauteur_mm"), mode_prix: valeur("papier-mode_prix"), prix: valeur("papier-prix"), actif: actif };
+    return { nom: valeur("papier-nom"), type: valeur("papier-type"), grammage: valeur("papier-grammage"), largeur_cm: valeur("papier-largeur_cm"), hauteur_cm: valeur("papier-hauteur_cm"), mode_prix: valeur("papier-mode_prix"), prix: valeur("papier-prix"), actif: actif };
   }
   async function enregistrerPapier(courant) {
     if (occupe) return;
     var r = U.papierDepuisFormulaire(lirePapierFormulaire(courant ? courant.actif !== false : true));
-    ["nom", "grammage", "largeur_mm", "hauteur_mm", "prix"].forEach(function (k) { erreurChamp("papier-" + k, r.erreurs[k] || ""); });
+    ["nom", "type", "grammage", "largeur_cm", "hauteur_cm", "prix"].forEach(function (k) { erreurChamp("papier-" + k, r.erreurs[k] || ""); });
     if (!r.ok) { message("Corrigez les champs signalés.", true); return; }
     occupe = true; message("Enregistrement…", false);
     try {
@@ -398,7 +398,6 @@
 
   /* ---------- Calculateur ---------- */
 
-  var NOMS_EXEMPLAIRES = ["Original", "Duplicata", "Triplicata", "Quadruplicata"];
 
   function papiersActifs() { return donnees.papiers.filter(function (p) { return p.actif !== false; }); }
 
@@ -413,7 +412,7 @@
     var v = calc.valeurs;
     var g1 = el("div", { class: "grid" });
     g1.appendChild(champ("carnets", "Nombre de carnets", { valeur: v.carnets || "" }).wrap);
-    g1.appendChild(champ("jeux_par_carnet", "Feuillets par carnet", { valeur: v.jeux || "", aide: "Un feuillet = un original avec ses duplicatas." }).wrap);
+    g1.appendChild(champ("jeux_par_carnet", "Feuillets par carnet", { valeur: v.jeux || "", aide: "Un feuillet = un détachable avec ses souches." }).wrap);
     g1.appendChild(champ("poses_manuel", "Poses par feuille", { valeur: v.poses || "", aide: "Combien de carnets (de pages) tiennent sur une grande feuille." }).wrap);
     g1.appendChild(champ("surplus", "Surplus par exemplaire (feuilles)", { valeur: v.surplus !== undefined ? v.surplus : (donnees.reglages && Number.isInteger(donnees.reglages.surplus_defaut) ? String(donnees.reglages.surplus_defaut) : "") }).wrap);
     g1.appendChild(champ("prix_vente_unitaire", "Prix de vente par carnet (F)", { pleine: true, valeur: v.prixVente || "", aide: "Laissez vide pour voir le prix suggéré par vos réglages." }).wrap);
@@ -423,7 +422,13 @@
     zone.appendChild(el("div", { id: "zone-couches" }));
     zone.appendChild(el("div", { class: "err", id: "err-couches", role: "alert" }));
     var addCouche = el("button", { type: "button", class: "btn btn-ghost", id: "btn-ajout-couche", text: "+ Ajouter un exemplaire" });
-    addCouche.addEventListener("click", function () { lireCouches(); calc.couches.push({ nom: NOMS_EXEMPLAIRES[calc.couches.length] || "", papier: "" }); dessinerCouches(); recalculer(); });
+    addCouche.addEventListener("click", function () {
+      lireCouches();
+      if (calc.couches.length >= U.MAX_EXEMPLAIRES) return;
+      calc.couches.push({ nom: "", papier: "", modifie: false });
+      calc.couches = U.appliquerNomsParDefaut(calc.couches);
+      dessinerCouches(); recalculer();
+    });
     zone.appendChild(addCouche);
 
     zone.appendChild(el("h3", { text: "Options" }));
@@ -467,19 +472,28 @@
     var zone = $("zone-couches");
     if (!zone) return;
     vider(zone);
-    if (!calc.couches.length) calc.couches.push({ nom: NOMS_EXEMPLAIRES[0], papier: "" });
+    if (!calc.couches.length) calc.couches.push({ nom: "", papier: "", modifie: false });
+    calc.couches = U.appliquerNomsParDefaut(calc.couches);
+    var ajout = $("btn-ajout-couche");
+    if (ajout) ajout.disabled = calc.couches.length >= U.MAX_EXEMPLAIRES;
     calc.couches.forEach(function (c, i) {
       var nom = champ("couche-nom-" + i, "Nom de l'exemplaire", { texte: true, max: 80, valeur: c.nom });
       var pap = champ("couche-papier-" + i, "Papier", { select: optionsPapier(), valeur: c.papier });
       pap.entree.value = c.papier;
       nom.entree.addEventListener("input", recalculer); pap.entree.addEventListener("change", recalculer);
       var rm = el("button", { type: "button", class: "rm", "aria-label": "Retirer l'exemplaire " + (i + 1), text: "✕" });
-      rm.addEventListener("click", function () { lireCouches(); calc.couches.splice(i, 1); dessinerCouches(); recalculer(); });
+      rm.addEventListener("click", function () { lireCouches(); calc.couches.splice(i, 1); calc.couches = U.appliquerNomsParDefaut(calc.couches); dessinerCouches(); recalculer(); });
       zone.appendChild(el("div", { class: "rang" }, [nom.wrap, pap.wrap, calc.couches.length > 1 ? rm : null]));
     });
   }
   function lireCouches() {
-    calc.couches = calc.couches.map(function (c, i) { return { nom: $("couche-nom-" + i) ? valeur("couche-nom-" + i) : c.nom, papier: $("couche-papier-" + i) ? valeur("couche-papier-" + i) : c.papier }; });
+    // Un nom écrit à la main est conservé ; un nom vide ou égal au nom par défaut reste « par défaut ».
+    var total = calc.couches.length;
+    calc.couches = calc.couches.map(function (c, i) {
+      var nom = $("couche-nom-" + i) ? valeur("couche-nom-" + i) : c.nom;
+      var modifie = nom.trim() !== "" && nom.trim() !== U.nomExemplaireParDefaut(i, total);
+      return { nom: nom, papier: $("couche-papier-" + i) ? valeur("couche-papier-" + i) : c.papier, modifie: modifie };
+    });
   }
   function dessinerAutres() {
     var zone = $("zone-autres");
@@ -609,7 +623,7 @@
       calc.valeurs = { carnets: f.carnets, jeux: f.jeux, poses: f.poses, surplus: f.surplus, couverturePoses: f.couverture.poses, couvertureActif: f.couverture.actif, coupe: f.coupe, numerotation: f.numerotation, saisie: f.saisie, modeles: f.modeles, zemidjan: f.zemidjan, finitionManuel: f.finitionManuel, coupeManuel: f.coupeManuel, plaques: f.plaques, couleurs: f.couleurs, prixVente: f.prixVente };
       // un papier retiré ou désactivé ne reste pas sélectionné
       var noms = papiersActifs().map(function (p) { return p.nom; });
-      calc.couches = calc.couches.map(function (c) { return { nom: c.nom, papier: noms.indexOf(c.papier) !== -1 ? c.papier : "" }; });
+      calc.couches = calc.couches.map(function (c) { return { nom: c.nom, papier: noms.indexOf(c.papier) !== -1 ? c.papier : "", modifie: c.modifie === true }; });
     }
     rendreFormulaireCalcul();
     recalculer();

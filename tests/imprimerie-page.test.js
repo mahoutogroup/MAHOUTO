@@ -28,10 +28,10 @@ test("noindex : balise meta robots ET en-tête X-Robots-Tag ; page à connexion 
   ["robots-mahouto.txt", "robots-majestepresse.txt"].forEach((f) => assert.ok(!/imprimerie/.test(read(f)), f));
   const og = read("api/_profil-og.js"); assert.ok(!/imprimerie/.test(og), "le plan du site ne connaît que les pages /m/");
 });
-test("précache : la page, ses trois scripts, et cache v150 ou plus ; login-sheet.js déjà précaché", () => {
+test("précache : la page, ses trois scripts, et cache v151 ou plus ; login-sheet.js déjà précaché", () => {
   const sw = read("sw.js");
   ["/imprimerie.html", "/imprimerie-page.js", "/imprimerie-utils.js", "/imprimerie-calc.js", "/login-sheet.js", "/config.js"].forEach((f) => assert.ok(sw.includes('"' + f + '"'), f));
-  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(150|15[1-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
+  assert.match(sw, /const CACHE_NAME = "mahoutoplus-shell-v(151|15[2-9]|1[6-9]\d)";/); assert.match(sw, /SHARE_CACHE_NAME = "mahoutoplus-share-v1"/);
   assert.ok(!/analytics\.js/.test(sw));
 });
 test("accès : visiteur et session anonyme refusés (claim is_anonymous et fournisseur anonymous), message et bouton de connexion existant ; page chargée avec les scripts existants seulement", () => {
@@ -164,7 +164,7 @@ test("EXÉCUTION : calculateur, cas F1 fictif : coût 5 580 F, prix 7 000 F, ré
   c.cocher("opt-couverture", true); c.saisir("couverture.poses", "20"); c.saisir("prix_vente_unitaire", "1400");
   const r = c.texte("calc-resultat-zone");
   [U.formatFcfa(5580), U.formatFcfa(7000), U.formatFcfa(1420), U.formatPourcent(20.29), U.formatFcfa(1116), U.formatFcfa(284)].forEach((t) => assert.ok(r.includes(t), "résultat : " + t));
-  ["Papier — Original (blanc)", "Papier — Duplicata (rose)", "Couverture", "Calque", "Plaque-insolation", "Impression offset", "Numérotation", "Finition"].forEach((l) => assert.ok(r.includes(l), l));
+  ["Papier — Détachable (blanc)", "Papier — Souche (rose)", "Couverture", "Calque", "Plaque-insolation", "Impression offset", "Numérotation", "Finition"].forEach((l) => assert.ok(r.includes(l), l));
   assert.ok(r.includes("Main-d'œuvre, électricité et autres charges non renseignées"), "avertissement du moteur visible");
   assert.strictEqual(c.log.from.length, avant, "aucun appel réseau pour calculer"); assert.strictEqual(c.log.ecritures.length, 0);
   c.cocher("opt-coupe", true); assert.ok(c.texte("calc-resultat-zone").includes(U.formatFcfa(5980)), "coupe : 5 980");
@@ -185,7 +185,7 @@ test("EXÉCUTION : prix suggéré par les réglages ; erreurs du moteur affiché
 });
 test("EXÉCUTION : ajout d'un papier = insert SANS user_id ; doublon et limite en français ; modification, désactivation, suppression avec confirmation", async () => {
   const c = await ouvrir({});
-  c.saisir("papier-nom", "Papier test"); c.saisir("papier-largeur_mm", "650"); c.saisir("papier-hauteur_mm", "1000"); c.saisir("papier-prix", "20 000"); c.el("papier-mode_prix").value = "rame";
+  c.saisir("papier-nom", "Papier test"); c.saisir("papier-largeur_cm", "65"); c.saisir("papier-hauteur_cm", "100"); c.saisir("papier-prix", "20 000"); c.el("papier-mode_prix").value = "rame";
   fire(bouton(c, "Ajouter ce papier"), "click"); await tick();
   const e = c.log.ecritures[0]; assert.deepStrictEqual([e.table, e.op], ["imprimerie_papiers", "insert"]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(e.payload)), { nom: "Papier test", type: "simple", grammage: null, largeur_mm: 650, hauteur_mm: 1000, mode_prix: "rame", prix: 20000, actif: true });
@@ -194,10 +194,10 @@ test("EXÉCUTION : ajout d'un papier = insert SANS user_id ; doublon et limite e
   const n = c.log.ecritures.length; c.saisir("papier-nom", ""); fire(bouton(c, "Ajouter ce papier"), "click"); await tick(); assert.strictEqual(c.log.ecritures.length, n); assert.ok(c.el("err-papier-nom").textContent.length > 0);
   // doublon
   const d = await ouvrir({ erreurs: { "imprimerie_papiers.insert": { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" } } } });
-  d.saisir("papier-nom", "X"); d.saisir("papier-largeur_mm", "650"); d.saisir("papier-hauteur_mm", "1000"); d.saisir("papier-prix", "5"); fire(bouton(d, "Ajouter ce papier"), "click"); await tick();
+  d.saisir("papier-nom", "X"); d.saisir("papier-largeur_cm", "65"); d.saisir("papier-hauteur_cm", "100"); d.saisir("papier-prix", "5"); fire(bouton(d, "Ajouter ce papier"), "click"); await tick();
   assert.match(d.texte("msg-global"), /Un papier porte déjà ce nom/); assert.ok(d.el("msg-global").classes.has("error")); assert.ok(!/duplicate|constraint/i.test(d.texte("msg-global")));
   const l = await ouvrir({ erreurs: { "imprimerie_papiers.insert": { data: null, error: { code: "P0001", message: "Limite atteinte : 100 papiers au maximum." } } } });
-  l.saisir("papier-nom", "X"); l.saisir("papier-largeur_mm", "650"); l.saisir("papier-hauteur_mm", "1000"); l.saisir("papier-prix", "5"); fire(bouton(l, "Ajouter ce papier"), "click"); await tick(); assert.match(l.texte("msg-global"), /limite de 100 papiers/);
+  l.saisir("papier-nom", "X"); l.saisir("papier-largeur_cm", "65"); l.saisir("papier-hauteur_cm", "100"); l.saisir("papier-prix", "5"); fire(bouton(l, "Ajouter ce papier"), "click"); await tick(); assert.match(l.texte("msg-global"), /limite de 100 papiers/);
   // modifier, désactiver, supprimer
   const m = await ouvrir({ papiers: PAPIERS });
   fire(bouton(m, "Désactiver"), "click"); await tick(); const u = m.log.ecritures[0]; assert.strictEqual(JSON.stringify([u.op, u.payload, u.filtres[0]]), JSON.stringify(["update", { actif: false }, ["id", "p1"]]));
@@ -223,7 +223,65 @@ test("EXÉCUTION : étapes = upsert { code, config, actif } cible user_id,code S
   const g = c.log.ecritures[2]; assert.deepStrictEqual([g.table, g.op], ["imprimerie_reglages", "upsert"]); assert.deepStrictEqual(JSON.parse(JSON.stringify(g.payload)), { surplus_defaut: 2, arrondi_prix: 50, mode_prix: "marge", valeur_prix_bp: 2000, prix_minimum_devis: null }); assert.strictEqual(JSON.stringify(g.opts), JSON.stringify({ onConflict: "user_id" }));
   ["user_id", "compteur_devis", "created_at", "updated_at"].forEach((k) => assert.ok(!(k in g.payload), k));
   const hors = await ouvrir({ erreurs: { "imprimerie_papiers.insert": { rejeter: "Failed to fetch" } } });
-  hors.saisir("papier-nom", "X"); hors.saisir("papier-largeur_mm", "650"); hors.saisir("papier-hauteur_mm", "1000"); hors.saisir("papier-prix", "5"); fire(bouton(hors, "Ajouter ce papier"), "click"); await tick();
+  hors.saisir("papier-nom", "X"); hors.saisir("papier-largeur_cm", "65"); hors.saisir("papier-hauteur_cm", "100"); hors.saisir("papier-prix", "5"); fire(bouton(hors, "Ajouter ce papier"), "click"); await tick();
   assert.match(hors.texte("msg-global"), /Pas de connexion internet/); assert.ok(!/Failed to fetch|Error/.test(hors.texte("msg-global")));
   const lecture = await ouvrir({ erreurs: { "imprimerie_papiers.select": { data: null, error: { code: "XX000", message: "boom" } } } }); assert.match(lecture.texte("msg-global"), /Impossible de charger/); assert.ok(!/boom|XX000/.test(lecture.texte("msg-global")));
+});
+
+// ====================== PR D : vocabulaire, centimètres, nouveaux types ======================
+const UTILS = read("imprimerie-utils.js");
+const chaines = (t) => [...t.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.replace(/(^|\s)\/\/.*$/, "$1")).join("\n").matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]);
+test("vocabulaire : plus aucun « original », « duplicata », « autocopiant », « carbone », sigle CFB ou « (mm) » dans les textes visibles (page, aide, étiquettes) ; les noms de papiers saisis ne sont jamais modifiés", () => {
+  const visible = (HTML.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ") + " " + chaines(JS).concat(chaines(UTILS)).filter((t) => !U.TYPES_PAPIER.includes(t)).join(" ")).replace(/\s+/g, " ");
+  ["original", "duplicata", "triplicata", "autocopiant", "carbone", "CFB", "\\(mm\\)", "\\bCB\\b"].forEach((mot) => assert.ok(!new RegExp(mot, "i").test(visible.replace(/Quadruplicata/g, "")) , "mot ancien à l'écran : " + mot));
+  assert.ok(!/ mm\b/.test(visible.replace(/millim[èe]tres/g, "")), "aucune dimension en mm à l'écran");
+  assert.ok(visible.includes("Un feuillet = un détachable avec ses souches."));
+  ["Chimique — dessus (détachable)", "Chimique — milieu", "Chimique — dessous (dernière souche)", "Papier couché", "Bristol", "Papier simple", "Carton", "Autre"].forEach((l) => assert.ok(visible.includes(l), l));
+  assert.ok(!/NOMS_EXEMPLAIRES/.test(JS), "plus de liste Original / Duplicata"); assert.ok(/Largeur de la feuille \(cm\)/.test(JS) && /Hauteur de la feuille \(cm\)/.test(JS));
+  assert.ok(!/papier-(largeur|hauteur)_mm/.test(JS), "le formulaire n'a plus de champ en mm");
+});
+test("la page n'envoie que les colonnes existantes (aucune colonne nouvelle) ; le calcul ne dépend pas du type", () => {
+  const cols = ["nom", "type", "grammage", "largeur_mm", "hauteur_mm", "mode_prix", "prix", "actif"];
+  const r = U.papierDepuisFormulaire({ nom: "x", type: "bristol", largeur_cm: "65", hauteur_cm: "100", prix: "5" }); assert.deepStrictEqual(Object.keys(r.ligne).sort(), cols.slice().sort());
+  assert.ok(!/imprimerie_papiers[\s\S]{0,80}(format|dimension|cm)/.test(JS.replace(/COLONNES_PAPIER[^\n]*/, "")), "pas de colonne en cm");
+  assert.match(JS, /var COLONNES_PAPIER = "id, nom, type, grammage, largeur_mm, hauteur_mm, mode_prix, prix, actif";/);
+});
+test("EXÉCUTION : papier en centimètres (14,8 x 21 -> 148 x 210 mm), liste « 14,8 × 21 cm », types couché et Bristol, défaut 65 x 100 ; type pas encore activé = message français", async () => {
+  const c = await ouvrir({});
+  assert.deepStrictEqual([c.el("papier-largeur_cm").value, c.el("papier-hauteur_cm").value], ["65", "100"], "valeur par défaut en cm");
+  const opts = []; walk(c.el("papier-type"), (n) => { if (n.tag === "option") opts.push([n.attrs.value, n.textContent]); });
+  assert.strictEqual(JSON.stringify(opts), JSON.stringify([["simple", "Papier simple"], ["cb", "Chimique — dessus (détachable)"], ["cfb", "Chimique — milieu"], ["cf", "Chimique — dessous (dernière souche)"], ["couche", "Papier couché"], ["bristol", "Bristol"], ["carton", "Carton"], ["autre", "Autre"]]));
+  c.saisir("papier-nom", "Papier A5"); c.el("papier-type").value = "couche"; c.saisir("papier-largeur_cm", "14,8"); c.saisir("papier-hauteur_cm", "21"); c.saisir("papier-prix", "10");
+  fire(bouton(c, "Ajouter ce papier"), "click"); await tick();
+  assert.strictEqual(JSON.stringify(c.log.ecritures[0].payload), JSON.stringify({ nom: "Papier A5", type: "couche", grammage: null, largeur_mm: 148, hauteur_mm: 210, mode_prix: "feuille", prix: 10, actif: true }));
+  assert.ok(c.texte("zone-papiers").includes("Papier couché · 14,8 × 21 cm"), c.texte("zone-papiers").slice(0, 200));
+  fire(bouton(c, "Modifier"), "click"); assert.deepStrictEqual([c.el("papier-largeur_cm").value, c.el("papier-hauteur_cm").value], ["14,8", "21"], "modification : affichage en cm");
+  // erreurs de saisie en cm : aucune écriture
+  const n = c.log.ecritures.length; c.saisir("papier-largeur_cm", "14,85"); fire(bouton(c, "Enregistrer les changements"), "click"); await tick(); assert.strictEqual(c.log.ecritures.length, n); assert.match(c.el("err-papier-largeur_cm").textContent, /une décimale/);
+  c.saisir("papier-largeur_cm", "0"); fire(bouton(c, "Enregistrer les changements"), "click"); await tick(); assert.match(c.el("err-papier-largeur_cm").textContent, /supérieure à zéro/);
+  for (const ty of ["bristol", "couche"]) {
+    const d = await ouvrir({ erreurs: { "imprimerie_papiers.insert": { data: null, error: { code: "23514", message: 'new row for relation "imprimerie_papiers" violates check constraint "imprimerie_papiers_type_check"' } } } });
+    d.saisir("papier-nom", "X"); d.el("papier-type").value = ty; d.saisir("papier-prix", "5"); fire(bouton(d, "Ajouter ce papier"), "click"); await tick();
+    assert.strictEqual(d.texte("msg-global"), "Ce type de papier n'est pas encore activé dans votre base. Choisissez « Autre » pour l'instant."); assert.ok(!/constraint|violates|check|imprimerie_papiers/i.test(d.texte("msg-global")));
+  }
+});
+test("EXÉCUTION : calculateur : exemplaires « Détachable » puis « Souche » / « Souche 1, Souche 2 », recalculés à l'ajout et au retrait ; un nom écrit à la main est conservé ; aide « détachable avec ses souches » ; limite de 10", async () => {
+  const c = await ouvrir({ papiers: PAPIERS, tarifs: TARIFS });
+  const noms = () => { const r = []; for (let i = 0; i < 12; i++) { const e = c.el("couche-nom-" + i); if (e) r.push(e.value); } return r; };
+  assert.deepStrictEqual(noms(), ["Détachable"]); assert.ok(c.texte("calc-form-zone").includes("Un feuillet = un détachable avec ses souches."));
+  fire(bouton(c, "+ Ajouter un exemplaire"), "click"); assert.deepStrictEqual(noms(), ["Détachable", "Souche"]);
+  fire(bouton(c, "+ Ajouter un exemplaire"), "click"); assert.deepStrictEqual(noms(), ["Détachable", "Souche 1", "Souche 2"]);
+  c.saisir("couche-nom-1", "Souche bleue"); fire(bouton(c, "+ Ajouter un exemplaire"), "click"); assert.deepStrictEqual(noms(), ["Détachable", "Souche bleue", "Souche 2", "Souche 3"], "le nom saisi à la main n'est pas écrasé");
+  const retirer = []; walk(c.rootEl, (n) => { if (n.tag === "button" && n.attrs["aria-label"] === "Retirer l'exemplaire 4") retirer.push(n); }); fire(retirer[0], "click"); assert.deepStrictEqual(noms(), ["Détachable", "Souche bleue", "Souche 2"]);
+  const r2 = []; walk(c.rootEl, (n) => { if (n.tag === "button" && n.attrs["aria-label"] === "Retirer l'exemplaire 3") r2.push(n); }); fire(r2[0], "click"); assert.deepStrictEqual(noms(), ["Détachable", "Souche bleue"]);
+  for (let i = 0; i < 12; i++) fire(bouton(c, "+ Ajouter un exemplaire"), "click"); assert.strictEqual(noms().length, 10, "au plus 10 exemplaires (limite du moteur)"); assert.ok(c.el("btn-ajout-couche").disabled === true);
+  // résultat : les lignes de coût portent les noms par défaut
+  const d = await ouvrir({ papiers: PAPIERS, tarifs: TARIFS }); d.saisir("carnets", "5"); d.saisir("jeux_par_carnet", "50"); d.saisir("poses_manuel", "18"); d.el("couche-papier-0").value = "blanc"; fire(d.el("couche-papier-0"), "change");
+  fire(bouton(d, "+ Ajouter un exemplaire"), "click"); d.el("couche-papier-1").value = "rose"; fire(d.el("couche-papier-1"), "change"); const r = d.texte("calc-resultat-zone");
+  assert.ok(r.includes("Papier — Détachable (blanc)") && r.includes("Papier — Souche (rose)")); assert.ok(!/Original|Duplicata/.test(r));
+});
+test("le moteur n'est pas modifié : imprimerie-calc.js contient toujours ses fonctions et ses constantes (le contrôle exact se fait par git diff dans le rapport)", () => {
+  const moteur = read("imprimerie-calc.js"); assert.ok(/function imposer\(/.test(moteur) && /function tranche\(/.test(moteur) && /function calculerDevis\(/.test(moteur));
+  assert.deepStrictEqual(Object.keys(Calc).sort(), ["LIMITES", "calculerDevis", "fmtMoney", "imposer", "parseEntier", "tranche"]);
+  assert.strictEqual(Calc.calculerDevis(U.entreesDepuisFormulaire({ carnets: "5", jeux: "50", poses: "18", surplus: "2", couches: [{ nom: "Détachable", papier: "blanc" }, { nom: "Souche", papier: "rose" }], couverture: { actif: true, poses: "20" }, prixVente: "1400" }, null).entrees, U.assemblerTarifs({ papiers: PAPIERS, tarifs: TARIFS })).totaux.cout, 5580, "cas F1 inchangé : 5 580");
 });
