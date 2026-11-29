@@ -102,16 +102,17 @@ test("configDepuisFormulaire / formulaireDepuisConfig : chaque étape garde EXAC
   assert.strictEqual(U.formulaireDepuisConfig("coupe", { mode: "paliers", compter_couverture: false }).compter_couverture, "non");
 });
 test("papierDepuisFormulaire / formulaireDepuisPapier : ligne sans propriétaire, bornes, défauts", () => {
-  const r = U.papierDepuisFormulaire({ nom: "  Papier   test ", type: "cb", grammage: "55", largeur_mm: "650", hauteur_mm: "1 000", mode_prix: "rame", prix: "20 000" });
+  const r = U.papierDepuisFormulaire({ nom: "  Papier   test ", type: "cb", grammage: "55", largeur_cm: "65", hauteur_cm: "100", mode_prix: "rame", prix: "20 000" });
   assert.deepStrictEqual(r.ligne, { nom: "Papier test", type: "cb", grammage: 55, largeur_mm: 650, hauteur_mm: 1000, mode_prix: "rame", prix: 20000, actif: true });
   assert.ok(!("user_id" in r.ligne) && !("id" in r.ligne), "jamais de propriétaire dans la ligne");
-  assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", largeur_mm: "650", hauteur_mm: "1000", prix: "5", grammage: "" }).ligne.grammage, null, "grammage facultatif");
-  assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", type: "inconnu", mode_prix: "inconnu", largeur_mm: "1", hauteur_mm: "1", prix: "0" }).ligne.type, "simple");
-  assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", largeur_mm: "1", hauteur_mm: "1", prix: "0", actif: false }).ligne.actif, false);
-  ["", "   "].forEach((n) => assert.ok(U.papierDepuisFormulaire({ nom: n, largeur_mm: "1", hauteur_mm: "1", prix: "1" }).erreurs.nom)); assert.ok(U.papierDepuisFormulaire({ nom: "x".repeat(81), largeur_mm: "1", hauteur_mm: "1", prix: "1" }).erreurs.nom);
-  const base = { nom: "x", largeur_mm: "650", hauteur_mm: "1000", prix: "5" };
-  [["largeur_mm", "0"], ["largeur_mm", "5001"], ["hauteur_mm", ""], ["hauteur_mm", "-1"], ["prix", "-5"], ["prix", "1000000001"], ["prix", ""], ["prix", "1,5"], ["grammage", "10001"], ["grammage", "-2"]].forEach(([k, v]) => assert.ok(U.papierDepuisFormulaire(Object.assign({}, base, { [k]: v })).erreurs[k], k + "=" + v));
-  assert.deepStrictEqual(U.formulaireDepuisPapier(null), { nom: "", type: "simple", grammage: "", largeur_mm: "650", hauteur_mm: "1000", mode_prix: "feuille", prix: "", actif: true }, "format proposé 650 x 1000, modifiable");
+  assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", largeur_cm: "65", hauteur_cm: "100", prix: "5", grammage: "" }).ligne.grammage, null, "grammage facultatif");
+  assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", mode_prix: "inconnu", largeur_cm: "1", hauteur_cm: "1", prix: "0" }).ligne.type, "simple", "type absent : papier simple");
+  assert.ok(U.papierDepuisFormulaire({ nom: "x", type: "inconnu", largeur_cm: "1", hauteur_cm: "1", prix: "0" }).erreurs.type, "type inconnu refusé");
+  assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", largeur_cm: "1", hauteur_cm: "1", prix: "0", actif: false }).ligne.actif, false);
+  ["", "   "].forEach((n) => assert.ok(U.papierDepuisFormulaire({ nom: n, largeur_cm: "1", hauteur_cm: "1", prix: "1" }).erreurs.nom)); assert.ok(U.papierDepuisFormulaire({ nom: "x".repeat(81), largeur_cm: "1", hauteur_cm: "1", prix: "1" }).erreurs.nom);
+  const base = { nom: "x", largeur_cm: "65", hauteur_cm: "100", prix: "5" };
+  [["largeur_cm", "0"], ["largeur_cm", "501"], ["largeur_cm", "14,85"], ["largeur_cm", "abc"], ["hauteur_cm", ""], ["hauteur_cm", "-1"], ["prix", "-5"], ["prix", "1000000001"], ["prix", ""], ["prix", "1,5"], ["grammage", "10001"], ["grammage", "-2"]].forEach(([k, v]) => assert.ok(U.papierDepuisFormulaire(Object.assign({}, base, { [k]: v })).erreurs[k], k + "=" + v));
+  assert.deepStrictEqual(U.formulaireDepuisPapier(null), { nom: "", type: "simple", grammage: "", largeur_cm: "65", hauteur_cm: "100", mode_prix: "feuille", prix: "", actif: true }, "format proposé 65 x 100 cm, modifiable");
   assert.deepStrictEqual(U.formulaireDepuisPapier(PAPIERS[0]).prix, "42");
 });
 test("reglagesDepuisFormulaire / formulaireDepuisReglages : jamais de compteur, de dates ni de propriétaire ; bornes", () => {
@@ -171,4 +172,64 @@ test("imprimerie-utils.js : pur et sans valeur réelle (aucun accès écran, ré
   const texte = code.join("\n");
   ["42", "45", "110", "128", "450", "900", "800", "1800", "4500", "400", "1400", "1395"].forEach((n) => assert.ok(!new RegExp("(?<![\\w.])" + n + "(?![\\w])").test(texte), "valeur de test dans le fichier : " + n));
   assert.ok(!/document\.|window\.|localStorage|sessionStorage|fetch\(|XMLHttpRequest|supabase|console\./i.test(texte), "pur");
+});
+
+// ====================== PR D : vocabulaire, formats en centimètres, nouveaux types ======================
+test("cmVersMm : centimètres saisis -> millimètres entiers, calcul exact (14,8 -> 148, 0,1 -> 1, 0,7 -> 7, 65, 100, 21, 29,7, 5000/10)", () => {
+  [["14,8", 148], ["14.8", 148], ["0,1", 1], ["0,7", 7], ["65", 650], ["100", 1000], ["21", 210], ["29,7", 297], [5000 / 10, 5000], ["500", 5000], ["0,5", 5], ["10,1", 101], ["14,80", 148], [14.8, 148], [0.7, 7], [29.7, 297], ["1 000", null], ["  21  ", 210]].forEach(([raw, mm]) => {
+    const r = U.cmVersMm(raw); if (mm === null) assert.ok(r.error, String(raw)); else assert.deepStrictEqual([r.value, r.error], [mm, null], "cm " + raw);
+  });
+  for (let d = 1; d <= 5000; d += 1) { const cm = U.mmVersCm(d); assert.strictEqual(U.cmVersMm(cm).value, d, "aller-retour " + d + " mm = " + cm + " cm"); }
+  assert.match(U.cmVersMm("-3").error, /négative/); assert.match(U.cmVersMm("0").error, /supérieure à zéro/); assert.match(U.cmVersMm("0,0").error, /supérieure à zéro/); assert.match(U.cmVersMm("14,85").error, /une décimale/); assert.match(U.cmVersMm("0,05").error, /une décimale/);
+  assert.match(U.cmVersMm("501").error, /au plus 500 cm/); assert.match(U.cmVersMm("500,1").error, /au plus 500 cm|décimale/);
+  ["abc", "12a", "1e2", "--3", "٣", "14,8,2"].forEach((t) => assert.ok(U.cmVersMm(t).error, t)); [NaN, Infinity, -Infinity].forEach((t) => assert.ok(U.cmVersMm(t).error));
+  assert.strictEqual(U.cmVersMm("").empty, true); assert.strictEqual(U.cmVersMm(null).empty, true); assert.strictEqual(U.cmVersMm(undefined).empty, true);
+});
+test("mmVersCm : millimètres -> centimètres lisibles (148 -> « 14,8 », 650 -> « 65 ») ; valeur invalide -> vide", () => {
+  [[148, "14,8"], [650, "65"], [1000, "100"], [210, "21"], [297, "29,7"], [1, "0,1"], [7, "0,7"], [5000, "500"], [10, "1"], [101, "10,1"]].forEach(([mm, cm]) => assert.strictEqual(U.mmVersCm(mm), cm, mm + " mm"));
+  [0, -5, 5001, 1.5, NaN, Infinity, null, undefined, "148", {}].forEach((v) => assert.strictEqual(U.mmVersCm(v), "", String(v)));
+});
+test("papier : le formulaire saisit des centimètres et enregistre des millimètres entiers (14,8 x 21 cm -> 148 x 210 mm) ; défaut 65 x 100 cm", () => {
+  const r = U.papierDepuisFormulaire({ nom: "A5", largeur_cm: "14,8", hauteur_cm: "21", prix: "10" }); assert.deepStrictEqual([r.ok, r.ligne.largeur_mm, r.ligne.hauteur_mm], [true, 148, 210]);
+  const g = U.papierDepuisFormulaire({ nom: "Grande", largeur_cm: "65", hauteur_cm: "100", prix: "10" }); assert.deepStrictEqual([g.ligne.largeur_mm, g.ligne.hauteur_mm], [650, 1000]);
+  assert.ok(!("largeur_cm" in g.ligne) && !("hauteur_cm" in g.ligne), "la base ne reçoit que des colonnes en millimètres");
+  const f = U.formulaireDepuisPapier({ nom: "x", type: "simple", largeur_mm: 148, hauteur_mm: 210, mode_prix: "feuille", prix: 5, actif: true }); assert.deepStrictEqual([f.largeur_cm, f.hauteur_cm], ["14,8", "21"], "modification : affichage en cm");
+  const d = U.formulaireDepuisPapier(null); assert.deepStrictEqual([d.largeur_cm, d.hauteur_cm], ["65", "100"]);
+  ["0", "-1", "501", "14,85", "abc", ""].forEach((v) => { assert.ok(U.papierDepuisFormulaire({ nom: "x", largeur_cm: v, hauteur_cm: "21", prix: "1" }).erreurs.largeur_cm, "largeur " + v); assert.ok(U.papierDepuisFormulaire({ nom: "x", largeur_cm: "21", hauteur_cm: v, prix: "1" }).erreurs.hauteur_cm, "hauteur " + v); });
+  assert.deepStrictEqual(U.papierDepuisFormulaire({ nom: "x", largeur_cm: "21", hauteur_cm: "29,7", prix: "1" }).ligne.hauteur_mm, 297);
+});
+test("types de papier : huit types, étiquettes sans sigle ni « autocopiant » ; couché et bristol acceptés, type inconnu refusé", () => {
+  assert.deepStrictEqual(U.TYPES_PAPIER, ["simple", "cb", "cfb", "cf", "couche", "bristol", "carton", "autre"]);
+  assert.deepStrictEqual(U.LIBELLES_TYPE_PAPIER, { simple: "Papier simple", cb: "Chimique — dessus (détachable)", cfb: "Chimique — milieu", cf: "Chimique — dessous (dernière souche)", couche: "Papier couché", bristol: "Bristol", carton: "Carton", autre: "Autre" });
+  U.TYPES_PAPIER.forEach((t) => { assert.ok(U.LIBELLES_TYPE_PAPIER[t], t); assert.ok(!/CB|CFB|CF\b|autocopiant|carbone/i.test(U.LIBELLES_TYPE_PAPIER[t]), "étiquette : " + U.LIBELLES_TYPE_PAPIER[t]); });
+  U.TYPES_PAPIER.forEach((t) => assert.strictEqual(U.papierDepuisFormulaire({ nom: "x", type: t, largeur_cm: "65", hauteur_cm: "100", prix: "5" }).ligne.type, t, "type accepté : " + t));
+  ["inconnu", "Couche", "couché", "autocopiant", "carbone", "cf ", "x".repeat(50)].forEach((t) => assert.ok(U.papierDepuisFormulaire({ nom: "x", type: t, largeur_cm: "65", hauteur_cm: "100", prix: "5" }).erreurs.type, "refusé : " + t));
+  assert.strictEqual(U.formulaireDepuisPapier({ nom: "x", type: "bristol", largeur_mm: 1, hauteur_mm: 1, prix: 1 }).type, "bristol"); assert.strictEqual(U.formulaireDepuisPapier({ nom: "x", type: "futur", largeur_mm: 1, hauteur_mm: 1, prix: 1 }).type, "simple");
+  // le calcul ne dépend pas du type : seulement du prix, du mode de prix et du format
+  const t = (type) => U.assemblerTarifs({ papiers: [{ nom: "p", type, mode_prix: "feuille", prix: 42, actif: true }], tarifs: [] });
+  U.TYPES_PAPIER.forEach((ty) => assert.deepStrictEqual(JSON.parse(JSON.stringify(t(ty).papiers)), { p: { mode: "feuille", prix: 42 } }, "assemblage identique pour " + ty));
+});
+test("noms d'exemplaires par défaut : Détachable, puis Souche (2 exemplaires) ou Souche 1, Souche 2… (3 et plus) ; un nom saisi à la main n'est jamais écrasé", () => {
+  const noms = (n, c) => U.appliquerNomsParDefaut(c || Array.from({ length: n }, () => ({ nom: "", papier: "" }))).map((x) => x.nom);
+  assert.deepStrictEqual(noms(1), ["Détachable"]); assert.deepStrictEqual(noms(2), ["Détachable", "Souche"]); assert.deepStrictEqual(noms(3), ["Détachable", "Souche 1", "Souche 2"]); assert.deepStrictEqual(noms(4), ["Détachable", "Souche 1", "Souche 2", "Souche 3"]);
+  assert.strictEqual(U.nomExemplaireParDefaut(0, 5), "Détachable"); assert.strictEqual(U.nomExemplaireParDefaut(1, 2), "Souche"); assert.strictEqual(U.nomExemplaireParDefaut(2, 3), "Souche 2");
+  // ajout : 2 -> 3 exemplaires, noms par défaut recalculés
+  let c = U.appliquerNomsParDefaut([{ nom: "", papier: "blanc" }, { nom: "", papier: "rose" }]); assert.deepStrictEqual(c.map((x) => x.nom), ["Détachable", "Souche"]); c.push({ nom: "", papier: "", modifie: false }); c = U.appliquerNomsParDefaut(c);
+  assert.deepStrictEqual(c.map((x) => x.nom), ["Détachable", "Souche 1", "Souche 2"]); assert.deepStrictEqual(c.map((x) => x.papier), ["blanc", "rose", ""], "les papiers choisis sont conservés");
+  // retrait : 3 -> 2 exemplaires
+  c.splice(1, 1); c = U.appliquerNomsParDefaut(c); assert.deepStrictEqual(c.map((x) => x.nom), ["Détachable", "Souche"]);
+  // nom écrit à la main : conservé à l'ajout comme au retrait
+  let m = [{ nom: "Détachable", modifie: false }, { nom: "Ma souche bleue", modifie: true }]; m.push({ nom: "", modifie: false }); m = U.appliquerNomsParDefaut(m); assert.deepStrictEqual(m.map((x) => x.nom), ["Détachable", "Ma souche bleue", "Souche 2"]);
+  m.splice(2, 1); m = U.appliquerNomsParDefaut(m); assert.deepStrictEqual(m.map((x) => x.nom), ["Détachable", "Ma souche bleue"]); m.splice(0, 1); m = U.appliquerNomsParDefaut(m); assert.deepStrictEqual(m.map((x) => x.nom), ["Ma souche bleue"], "un nom saisi à la main reste, même en première place");
+  assert.deepStrictEqual(U.appliquerNomsParDefaut([{ nom: "  ", modifie: true }]).map((x) => x.nom), ["Détachable"], "nom vide : redevient le nom par défaut");
+  assert.deepStrictEqual(U.appliquerNomsParDefaut(null), []); assert.deepStrictEqual(U.appliquerNomsParDefaut([null, 5]).map((x) => x.nom), ["Détachable", "Souche"]);
+  ["Original", "Duplicata", "Triplicata", "Quadruplicata"].forEach((mot) => assert.ok(!noms(4).join(" ").includes(mot)));
+});
+test("erreurs : type de papier pas encore activé dans la base (contrainte), message du moteur sur les exemplaires sans vocabulaire ancien", () => {
+  const m = U.traduireErreurBase({ code: "23514", message: 'new row for relation "imprimerie_papiers" violates check constraint "imprimerie_papiers_type_check"' }, "papier");
+  assert.strictEqual(m, "Ce type de papier n'est pas encore activé dans votre base. Choisissez « Autre » pour l'instant."); assert.ok(!/constraint|check|violates|imprimerie_papiers/i.test(m));
+  assert.strictEqual(U.traduireErreurBase({ message: 'violates check constraint "imprimerie_papiers_type_check"' }, "papier"), m, "sans code");
+  assert.match(U.traduireErreurBase({ code: "23514", message: 'violates check constraint "imprimerie_papiers_prix_check"' }, "papier"), /limites autorisées/, "les autres contraintes gardent leur message");
+  assert.strictEqual(U.traduireErreurMoteur({ champ: "couches", message: "Indiquez de 1 à 10 exemplaires (original, duplicata…), chacun avec son papier." }).message, "Indiquez de 1 à 10 exemplaires (détachable, souches…), chacun avec son papier.");
+  assert.ok(!/original|duplicata/i.test(U.traduireErreurMoteur({ champ: "couches", message: "x" }).message)); assert.strictEqual(U.MAX_EXEMPLAIRES, Calc.LIMITES.MAX_COUCHES);
 });

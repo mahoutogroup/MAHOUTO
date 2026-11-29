@@ -30,11 +30,16 @@
   var ARRONDI_DEFAUT = 25;
   var LIMITE_PAPIERS = 100;
   var CODES = ["couverture", "calque", "plaque", "impression", "numerotation", "finition", "coupe", "saisie"];
-  var TYPES_PAPIER = ["simple", "cb", "cfb", "cf", "carton", "autre"];
+  var TYPES_PAPIER = ["simple", "cb", "cfb", "cf", "couche", "bristol", "carton", "autre"];
+  // Étiquettes affichées : le papier chimique est le papier autocopiant ; le premier exemplaire est le détachable, les suivants sont des souches.
+  var LIBELLES_TYPE_PAPIER = { simple: "Papier simple", cb: "Chimique — dessus (détachable)", cfb: "Chimique — milieu", cf: "Chimique — dessous (dernière souche)", couche: "Papier couché", bristol: "Bristol", carton: "Carton", autre: "Autre" };
   var MODES_PRIX_PAPIER = ["feuille", "rame"];
   var MODES_PLAQUE = ["global", "par_plaque", "par_couleur", "par_exemplaire"];
   var MODES_FEUILLETS = ["tranche", "unitaire", "forfait"];
   var ARRONDIS = [25, 50, 100];
+  var MM_PAR_CM = 10;
+  var MAX_CM = 500;                     // 5000 mm
+  var MAX_EXEMPLAIRES = 10;             // même plafond que le moteur
   var PREMIERE_FEUILLE = { largeur: 650, hauteur: 1000 };   // format de feuille proposé à la création d'un papier (modifiable)
 
   function isInt(v) { return typeof v === "number" && isFinite(v) && Math.floor(v) === v && Math.abs(v) <= Number.MAX_SAFE_INTEGER; }
@@ -74,6 +79,53 @@
     if (opts.min !== undefined && v < opts.min) return { empty: false, value: null, error: "La valeur doit être au moins " + opts.min + "." };
     if (opts.max !== undefined && v > opts.max) return { empty: false, value: null, error: "La valeur doit être au plus " + opts.max + "." };
     return { empty: false, value: v, error: null };
+  }
+
+  /* =========================================================
+     Dimensions : centimètres saisis et affichés, millimètres entiers en base
+     ========================================================= */
+
+  /**
+   * cmVersMm(raw) : « 14,8 » -> 148 ; « 65 » -> 650 ; « 0,1 » -> 1. Retourne { empty, value, error }. Calcul exact sur le texte (aucune
+   * virgule flottante). Refuse : texte, négatif, zéro, plus d'une décimale, plus de 500 cm.
+   */
+  function cmVersMm(raw) {
+    var p = parseNombre(raw, { entier: false });
+    if (p.empty || p.error) return p;
+    var s = String(raw).replace(/[\s\u00A0\u202F]/g, "").replace(",", ".");
+    var parts = s.split(".");
+    var dec = (parts[1] || "").replace(/0+$/, "");
+    if (dec.length > 1) return { empty: false, value: null, error: "Au plus une décimale (par exemple 14,8)." };
+    var mm = Number(parts[0]) * MM_PAR_CM + (dec ? Number(dec) : 0);
+    if (mm === 0) return { empty: false, value: null, error: "La valeur doit être supérieure à zéro." };
+    if (mm > MAX_CM * MM_PAR_CM) return { empty: false, value: null, error: "La valeur doit être au plus " + MAX_CM + " cm." };
+    return { empty: false, value: mm, error: null };
+  }
+
+  /** mmVersCm(148) -> « 14,8 » ; 650 -> « 65 » ; valeur invalide -> « ». */
+  function mmVersCm(mm) {
+    if (!isInt(mm) || mm < 1 || mm > MAX_DIMENSION) return "";
+    var entier = Math.floor(mm / MM_PAR_CM), reste = mm - entier * MM_PAR_CM;
+    return reste ? entier + "," + reste : String(entier);
+  }
+
+  /* =========================================================
+     Noms d'exemplaires : « Détachable » puis « Souche » (deux exemplaires) ou « Souche 1 », « Souche 2 »… (trois ou plus)
+     ========================================================= */
+
+  function nomExemplaireParDefaut(index, total) {
+    if (index === 0) return "Détachable";
+    return total <= 2 ? "Souche" : "Souche " + index;
+  }
+
+  /** Recalcule les noms par défaut ; un nom modifié à la main (modifie === true) n'est jamais écrasé. */
+  function appliquerNomsParDefaut(couches) {
+    var liste = Array.isArray(couches) ? couches : [];
+    return liste.map(function (c, i) {
+      var base = isObj(c) ? c : {};
+      var modifie = base.modifie === true && typeof base.nom === "string" && base.nom.trim() !== "";
+      return { nom: modifie ? base.nom : nomExemplaireParDefaut(i, liste.length), papier: typeof base.papier === "string" ? base.papier : "", modifie: modifie };
+    });
   }
 
   /* =========================================================
@@ -266,14 +318,15 @@
     var nom = typeof c.nom === "string" ? c.nom.replace(/\s+/g, " ").trim() : "";
     if (!nom) erreurs.nom = "Le nom du papier est obligatoire.";
     else if (nom.length > MAX_NOM) erreurs.nom = "Le nom du papier est trop long (" + MAX_NOM + " caractères au plus).";
-    var type = TYPES_PAPIER.indexOf(c.type) !== -1 ? c.type : "simple";
+    var type = c.type === undefined || c.type === null || c.type === "" ? "simple" : c.type;
+    if (TYPES_PAPIER.indexOf(type) === -1) erreurs.type = "Choisissez un type de papier de la liste.";
     var mode = MODES_PRIX_PAPIER.indexOf(c.mode_prix) !== -1 ? c.mode_prix : "feuille";
     var gr = parseNombre(c.grammage, { entier: true, min: 0, max: MAX_GRAMMAGE });
     if (gr.error) erreurs.grammage = "Grammage : " + gr.error;
-    var lg = parseNombre(c.largeur_mm, { entier: true, min: 1, max: MAX_DIMENSION });
-    if (lg.error || lg.empty) erreurs.largeur_mm = "Largeur : " + (lg.error || "champ obligatoire.");
-    var ht = parseNombre(c.hauteur_mm, { entier: true, min: 1, max: MAX_DIMENSION });
-    if (ht.error || ht.empty) erreurs.hauteur_mm = "Hauteur : " + (ht.error || "champ obligatoire.");
+    var lg = cmVersMm(c.largeur_cm);
+    if (lg.error || lg.empty) erreurs.largeur_cm = "Largeur : " + (lg.error || "champ obligatoire.");
+    var ht = cmVersMm(c.hauteur_cm);
+    if (ht.error || ht.empty) erreurs.hauteur_cm = "Hauteur : " + (ht.error || "champ obligatoire.");
     var px = parseNombre(c.prix, { entier: true, min: 0, max: MAX_MONTANT });
     if (px.error || px.empty) erreurs.prix = "Prix : " + (px.error || "champ obligatoire.");
     var ok = Object.keys(erreurs).length === 0;
@@ -285,9 +338,9 @@
 
   /** Ligne de la table -> champs texte du formulaire. Sans ligne : formulaire vide avec le format de feuille proposé. */
   function formulaireDepuisPapier(ligne) {
-    if (!isObj(ligne)) return { nom: "", type: "simple", grammage: "", largeur_mm: String(PREMIERE_FEUILLE.largeur), hauteur_mm: String(PREMIERE_FEUILLE.hauteur), mode_prix: "feuille", prix: "", actif: true };
+    if (!isObj(ligne)) return { nom: "", type: "simple", grammage: "", largeur_cm: mmVersCm(PREMIERE_FEUILLE.largeur), hauteur_cm: mmVersCm(PREMIERE_FEUILLE.hauteur), mode_prix: "feuille", prix: "", actif: true };
     var t = function (v) { return isInt(v) ? String(v) : ""; };
-    return { nom: typeof ligne.nom === "string" ? ligne.nom : "", type: TYPES_PAPIER.indexOf(ligne.type) !== -1 ? ligne.type : "simple", grammage: t(ligne.grammage), largeur_mm: t(ligne.largeur_mm), hauteur_mm: t(ligne.hauteur_mm), mode_prix: ligne.mode_prix === "rame" ? "rame" : "feuille", prix: t(ligne.prix), actif: ligne.actif !== false };
+    return { nom: typeof ligne.nom === "string" ? ligne.nom : "", type: TYPES_PAPIER.indexOf(ligne.type) !== -1 ? ligne.type : "simple", grammage: t(ligne.grammage), largeur_cm: mmVersCm(ligne.largeur_mm), hauteur_cm: mmVersCm(ligne.hauteur_mm), mode_prix: ligne.mode_prix === "rame" ? "rame" : "feuille", prix: t(ligne.prix), actif: ligne.actif !== false };
   }
 
   /** Réglages généraux (champs texte) -> ligne à envoyer (JAMAIS user_id, compteur_devis, created_at, updated_at). */
@@ -408,6 +461,7 @@
     var champ = isObj(err) && typeof err.champ === "string" ? err.champ : "";
     var texte = isObj(err) && typeof err.message === "string" && err.message ? err.message : "Une information du devis est incorrecte.";
     var id = champVersId(champ);
+    if (champ === "couches") texte = "Indiquez de 1 à " + MAX_EXEMPLAIRES + " exemplaires (détachable, souches…), chacun avec son papier.";
     if (champ.indexOf("tarifs") === 0 || champ === "tarifs") texte = texte + " Vérifiez l'onglet « Mes tarifs ».";
     return { champ: champ, id: id, message: texte };
   }
@@ -427,6 +481,7 @@
     var hors = typeof navigator !== "undefined" && navigator && navigator.onLine === false;
     if (hors || /failed to fetch|networkerror|network request failed|load failed|fetch failed/i.test(texte)) return "Pas de connexion internet. Vérifiez votre réseau puis réessayez.";
     if (new RegExp("Limite atteinte : " + LIMITE_PAPIERS + " papiers", "i").test(texte)) return "Vous avez atteint la limite de " + LIMITE_PAPIERS + " papiers. Supprimez-en un avant d'en ajouter.";
+    if (/imprimerie_papiers_type_check/.test(texte)) return "Ce type de papier n'est pas encore activé dans votre base. Choisissez « Autre » pour l'instant.";
     if (code === "23505" || /duplicate key|unique constraint/i.test(texte)) return contexte === "papier" ? "Un papier porte déjà ce nom. Choisissez un autre nom." : "Cet enregistrement existe déjà.";
     if (code === "23514" || /check constraint/i.test(texte)) return "Une valeur est en dehors des limites autorisées. Vérifiez les montants et les tailles.";
     if (code === "23502" || /null value in column/i.test(texte)) return "Un champ obligatoire est vide.";
@@ -437,7 +492,8 @@
   }
 
   return {
-    CODES: CODES, TYPES_PAPIER: TYPES_PAPIER, MODES_PLAQUE: MODES_PLAQUE, MODES_FEUILLETS: MODES_FEUILLETS, MODES_PRIX_PAPIER: MODES_PRIX_PAPIER, ARRONDIS: ARRONDIS,
+    CODES: CODES, TYPES_PAPIER: TYPES_PAPIER, LIBELLES_TYPE_PAPIER: LIBELLES_TYPE_PAPIER, MAX_EXEMPLAIRES: MAX_EXEMPLAIRES, MODES_PLAQUE: MODES_PLAQUE, MODES_FEUILLETS: MODES_FEUILLETS, MODES_PRIX_PAPIER: MODES_PRIX_PAPIER, ARRONDIS: ARRONDIS,
+    cmVersMm: cmVersMm, mmVersCm: mmVersCm, nomExemplaireParDefaut: nomExemplaireParDefaut, appliquerNomsParDefaut: appliquerNomsParDefaut,
     parseNombre: parseNombre, formatFcfa: formatFcfa, formatNombre: formatNombre, formatPourcent: formatPourcent,
     bpVersPourcent: bpVersPourcent, pourcentVersBp: pourcentVersBp,
     assemblerTarifs: assemblerTarifs, tarifsVides: tarifsVides, prixDepuisReglages: prixDepuisReglages,
