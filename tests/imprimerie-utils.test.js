@@ -233,3 +233,75 @@ test("erreurs : type de papier pas encore activé dans la base (contrainte), mes
   assert.strictEqual(U.traduireErreurMoteur({ champ: "couches", message: "Indiquez de 1 à 10 exemplaires (original, duplicata…), chacun avec son papier." }).message, "Indiquez de 1 à 10 exemplaires (détachable, souches…), chacun avec son papier.");
   assert.ok(!/original|duplicata/i.test(U.traduireErreurMoteur({ champ: "couches", message: "x" }).message)); assert.strictEqual(U.MAX_EXEMPLAIRES, Calc.LIMITES.MAX_COUCHES);
 });
+
+// ====================== PR E : devis enregistrés ======================
+const CalcE = require("../imprimerie-calc");
+const PAPIERS_E = { blanc: { mode: "feuille", prix: 42 }, rose: { mode: "feuille", prix: 45 } };
+const TARIFS_E = { papiers: PAPIERS_E, couverture: { mode: "feuille", prix: 110 }, calque: { mode: "global", prix: 128 }, plaque: { mode: "global", prix: 450 }, impression: { mode: "tranche", taille: 1000, prix: 900 }, numerotation: { mode: "tranche", taille: 1000, prix: 800 }, finition: { paliers: [{ jusqua: 10, prix: 1800 }, { jusqua: 20, prix: 4500 }] }, coupe: { mode: "paliers", paliers: [{ jusqua: 500, prix: 400 }, { jusqua: 1000, prix: 900 }] }, saisie: { prix: 400 } };
+const ENTREES_E = { carnets: 5, jeux_par_carnet: 50, poses_manuel: 18, surplus: 2, couches: [{ nom: "Détachable", papier: "blanc" }, { nom: "Souche", papier: "rose" }], couverture: { active: true, poses: 20 }, prix_vente_unitaire: 1400, autres_charges: [{ libelle: "Main-d'œuvre", montant: 300 }] };
+const base = (o) => Object.assign({ titre: "Carnets école", client: "Client fictif", statut: "brouillon", entrees: ENTREES_E, tarifs: TARIFS_E, resultat: CalcE.calculerDevis(ENTREES_E, TARIFS_E) }, o || {});
+test("nettoyerTexte : retire les caractères de contrôle et les espaces en trop, tronque sans couper un caractère ; non-texte = vide", () => {
+  assert.strictEqual(U.nettoyerTexte("  Carnets \u0007 école \n\t suite  ", 120), "Carnets école suite");
+  assert.strictEqual(U.nettoyerTexte("abcdef", 3), "abc"); assert.strictEqual(U.nettoyerTexte("😀😀😀😀", 2), "😀😀"); assert.strictEqual(U.nettoyerTexte(null, 5), ""); assert.strictEqual(U.nettoyerTexte(42, 5), "");
+});
+test("tailleJsonb : jamais inférieure à la taille réelle du texte JSON (octets UTF-8) ; compte les accents sur 2 octets", () => {
+  [{ a: 1, b: [1, 2, { c: "é€😀" }], d: null, e: true }, "é", [], {}, [[]], { "clé": "valeur" }].forEach((v) => assert.ok(U.tailleJsonb(v) >= Buffer.byteLength(JSON.stringify(v), "utf8"), JSON.stringify(v)));
+  assert.strictEqual(U.tailleJsonb("é"), 4); assert.strictEqual(U.tailleJsonb({ a: 1, b: 2 }), Buffer.byteLength('{"a": 1, "b": 2}'));
+});
+test("construireLigneDevis : colonnes exactes, jamais numero/user_id/dates ; montants et résultat recopiés du moteur ; version ; copie JSON pure", () => {
+  const r = U.construireLigneDevis(base()), l = r.ligne;
+  assert.ok(r.ok); assert.strictEqual(JSON.stringify(Object.keys(l).sort()), JSON.stringify(["carnets", "client_nom", "cout", "entrees", "prix_total", "resultat", "resultat_detail", "statut", "tarifs_utilises", "titre", "version_calcul"]));
+  assert.strictEqual(l.cout, 5580 + 300); assert.strictEqual(l.carnets, 5); assert.strictEqual(l.version_calcul, U.VERSION_CALCUL); assert.strictEqual(l.statut, "brouillon");
+  assert.strictEqual(l.resultat_detail.totaux.cout, l.cout); assert.strictEqual(JSON.stringify(l.entrees), JSON.stringify(ENTREES_E)); assert.notStrictEqual(l.entrees, ENTREES_E, "copie");
+  const t = U.construireLigneDevis(base({ statut: undefined, titre: "x".repeat(300) })); assert.strictEqual(t.ligne.statut, "brouillon"); assert.strictEqual(t.ligne.titre.length, 120);
+});
+test("construireLigneDevis : refuse un calcul invalide, un statut inconnu, des entrées absentes, un devis trop volumineux (message français, aucun envoi)", () => {
+  const invalide = CalcE.calculerDevis(Object.assign({}, ENTREES_E, { carnets: 0 }), TARIFS_E);
+  [base({ resultat: invalide }), base({ resultat: null }), base({ statut: "paye" }), base({ entrees: null }), U.construireLigneDevis(null)].forEach((p) => { const r = p && p.ok !== undefined ? p : U.construireLigneDevis(p); assert.ok(!r.ok && r.ligne === null && r.erreurs.length && r.erreurs.every((e) => /[a-zé]/.test(e))); });
+  const gros = base({ entrees: Object.assign({}, ENTREES_E, { autres_charges: Array.from({ length: 2000 }, (_, i) => ({ libelle: "Charge numéro " + i + " ".repeat(10) + "é", montant: 1 })) }) });
+  const r = U.construireLigneDevis(gros); assert.ok(!r.ok); assert.ok(/trop volumineux/.test(r.erreurs[0]));
+  const un = U.construireLigneDevis(base({ resultat: Object.assign({}, base().resultat, { totaux: Object.assign({}, base().resultat.totaux, { cout: 1e12 }) }) })); assert.ok(!un.ok && /dépasse la limite/.test(un.erreurs[0]));
+});
+test("ligneDepuisDevisStocke : « Copie de … », brouillon, sans numero ni identifiant ; devis incomplet refusé", () => {
+  const stocke = Object.assign({ id: "d1", numero: 12, user_id: "u", created_at: "x", updated_at: "y" }, U.construireLigneDevis(base({ statut: "accepte" })).ligne);
+  const r = U.ligneDepuisDevisStocke(stocke, { prefixe: "Copie de ", statut: "brouillon" });
+  assert.ok(r.ok); assert.strictEqual(r.ligne.titre, "Copie de Carnets école"); assert.strictEqual(r.ligne.statut, "brouillon"); ["id", "numero", "user_id", "created_at", "updated_at"].forEach((k) => assert.ok(!(k in r.ligne), k));
+  assert.strictEqual(U.ligneDepuisDevisStocke(Object.assign({}, stocke, { titre: "y".repeat(120) }), { prefixe: "Copie de " }).ligne.titre.length, 120);
+  assert.ok(!U.ligneDepuisDevisStocke({ titre: "a", entrees: {}, resultat_detail: null }).ok); assert.ok(!U.ligneDepuisDevisStocke(null).ok);
+});
+test("resultatStockeValide : accepte un résultat du moteur, refuse tout le reste", () => {
+  assert.ok(U.resultatStockeValide(base().resultat)); [null, {}, { ok: false }, { ok: true, totaux: {}, lignes: [] }, "x", 3].forEach((v) => assert.ok(!U.resultatStockeValide(v)));
+});
+test("formulaireDepuisEntrees : aller-retour avec entreesDepuisFormulaire (les entrées retrouvées sont celles enregistrées) ; papier disparu = champ vide + message", () => {
+  const f = U.formulaireDepuisEntrees(ENTREES_E, ["blanc", "rose"]); assert.deepStrictEqual(f.avertissements, []);
+  const retour = U.entreesDepuisFormulaire(f.form, null); assert.ok(retour.ok, JSON.stringify(retour.erreurs));
+  assert.strictEqual(JSON.stringify(retour.entrees), JSON.stringify(ENTREES_E));
+  const sans = U.formulaireDepuisEntrees(ENTREES_E, ["blanc"]); assert.strictEqual(sans.form.couches[1].papier, ""); assert.strictEqual(sans.form.couches[0].papier, "blanc"); assert.deepStrictEqual(sans.avertissements, ["Le papier « rose » n'existe plus : choisissez-en un autre."]);
+  const deux = U.formulaireDepuisEntrees({ couches: [{ nom: "A", papier: "x" }, { nom: "B", papier: "x" }] }, []); assert.strictEqual(deux.avertissements.length, 1, "un seul message par papier");
+  const vide = U.formulaireDepuisEntrees(null, null); assert.strictEqual(vide.form.carnets, ""); assert.deepStrictEqual(vide.form.couches, []); assert.strictEqual(vide.form.numerotation, true);
+  assert.strictEqual(U.formulaireDepuisEntrees({ numerotation: false }, []).form.numerotation, false);
+  const nom = U.formulaireDepuisEntrees({ couches: [{ nom: "Mon nom", papier: "" }, { nom: "Souche", papier: "" }] }, []); assert.strictEqual(nom.form.couches[0].modifie, true);
+});
+test("filtreRechercheDevis : vide = null ; % _ \\ jamais des jokers ; guillemets et virgules sans casser le filtre ; 60 caractères au plus", () => {
+  assert.strictEqual(U.filtreRechercheDevis("   "), null); assert.strictEqual(U.filtreRechercheDevis(null), null);
+  assert.strictEqual(U.filtreRechercheDevis("école"), 'titre.ilike."%école%",client_nom.ilike."%école%"');
+  const j = U.filtreRechercheDevis("100%_ok"); assert.ok(j.includes('"%100\\\\%\\\\_ok%"'), j);
+  const q = U.filtreRechercheDevis('a"b,c(d)\\'); assert.ok(q.includes('"%a\\"b,c(d)\\\\\\\\%"'), q);
+  assert.strictEqual(U.filtreRechercheDevis("a".repeat(100)).split(",")[0].length, "titre.ilike.".length + 64);
+  // vérification de bout en bout : on retire les guillemets PostgREST puis l'échappement LIKE
+  const motif = /ilike\."%(.*)%",client_nom/.exec(q)[1].replace(/\\(.)/g, "$1"); assert.strictEqual(motif, 'a"b,c(d)\\\\'.replace(/\\\\/, "\\\\"));
+});
+test("formatDateHeure et comparerResultats", () => {
+  assert.strictEqual(U.formatDateHeure("nimporte quoi"), ""); assert.strictEqual(U.formatDateHeure(null), ""); assert.ok(/^\d\d\/\d\d\/2026 \d\d:\d\d$/.test(U.formatDateHeure("2026-11-28T14:05:00Z")));
+  const a = base().resultat, b = CalcE.calculerDevis(ENTREES_E, Object.assign({}, TARIFS_E, { plaque: { mode: "global", prix: 1000 } }));
+  const c = U.comparerResultats(a, b); assert.strictEqual(c.length, 4); assert.deepStrictEqual([c[0].libelle, c[0].avant, c[0].apres, c[0].ecart], ["Coût de revient", 5880, 6430, 550]);
+  assert.strictEqual(c[2].ecart, -550); assert.strictEqual(c[3].pourcent, true); assert.strictEqual(U.comparerResultats(null, null)[0].ecart, null);
+});
+test("traduireErreurBase « devis » : limite de 2 000, trop volumineux, montant, valeur hors limites, devis disparu ; aucun texte technique", () => {
+  const t = (e) => U.traduireErreurBase(e, "devis");
+  assert.ok(t({ message: "Limite atteinte : 2000 devis par compte." }).includes(U.formatNombre(2000)));
+  assert.ok(/trop volumineux/.test(t({ code: "23514", message: 'violates check constraint "imprimerie_devis_json_check"' })));
+  assert.ok(/montant/.test(t({ code: "23514", message: 'violates check constraint "imprimerie_devis_montants_check"' })));
+  assert.ok(/limites/.test(t({ code: "23514", message: "violates check constraint x" }))); assert.ok(/n'existe plus/.test(t({ code: "PGRST116", message: "0 rows" })));
+  [{ message: "boom" }, new Error("Failed to fetch"), null].forEach((e) => assert.ok(!/boom|Failed|fetch|PGRST/.test(t(e))));
+});
