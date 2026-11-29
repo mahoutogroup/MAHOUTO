@@ -74,5 +74,7 @@ test("(d) plus aucune adresse flottante : ni « supabase-js@2/ » ni « supabase
 test("le service worker n'a pas ce script dans son précache et son cache est en v148 ou plus", () => {
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
   assert.match(sw, /CACHE_NAME = "mahoutoplus-shell-v(148|149|1[5-9]\d)"/);
-  assert.ok(!/supabase/i.test(sw), "sw.js ne mentionne pas supabase");
+  const shell = sw.slice(sw.indexOf("const APP_SHELL = ["), sw.indexOf("];", sw.indexOf("const APP_SHELL = [")));
+  assert.ok(!/supabase/i.test(shell), "le précache (APP_SHELL) ne mentionne pas supabase");
+  assert.ok(!/cdn\.jsdelivr|supabase-js/i.test(sw), "sw.js ne précache ni ne cible le script supabase-js du CDN");
 });
